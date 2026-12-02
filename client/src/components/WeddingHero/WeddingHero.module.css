@@ -59,6 +59,12 @@
   z-index: 0;
 }
 
+.hero[data-phase='sealed'] .embossedPicture,
+.hero[data-phase='sealed'] .medallionContent {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .inlay {
   position: absolute;
   inset: 0;

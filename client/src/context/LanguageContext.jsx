@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { chineseNames } from '../config/chineseInvitation';
 import weddingConfig from '../config/weddingConfig';
-import { useCmsStore } from '../store/cmsStore';
+import { DEFAULT_MEDIA_SLOTS, buildDefaultRsvpSideOptions, useCmsStore } from '../store/cmsStore';
 
 const LanguageContext = createContext(null);
 const englishCouple = {
@@ -1321,10 +1321,47 @@ export const translations = {
 
 export function LanguageProvider({ children }) {
   const location = useLocation();
-  const { settings: cms } = useCmsStore();
+  const { settings: cms, settingsRevision, hydratedFromServer, hydrationSettled } = useCmsStore();
   const [language, setLanguageState] = useState(() => resolveUrlLanguage(location.search));
   const side = resolveInvitationSide(location.pathname, location.search);
   const isGroomSide = side === 'groom';
+
+  const themeConfig = React.useMemo(
+    () => ({
+      ...weddingConfig.theme,
+      creditLabel: 'Hoàng Huynh',
+      creditUrl: 'https://hoanghuynh-portfolio.netlify.app/',
+      ...(cms?.theme || {}),
+    }),
+    [cms?.theme]
+  );
+
+  const media = React.useMemo(() => {
+    const base = {};
+    for (const [k, v] of Object.entries(DEFAULT_MEDIA_SLOTS)) {
+      base[k] = { ...v, ...(cms?.media?.[k] || {}) };
+    }
+    if (cms?.media && typeof cms.media === 'object') {
+      for (const [k, v] of Object.entries(cms.media)) {
+        if (!base[k] && v && typeof v === 'object') base[k] = { ...v };
+      }
+    }
+    return base;
+  }, [cms?.media]);
+
+  const galleryPhotos = React.useMemo(() => {
+    if (Array.isArray(cms?.gallery)) {
+      return cms.gallery.filter((p) => p && p.active !== false && p.src);
+    }
+    return weddingConfig.gallery || [];
+  }, [cms?.gallery]);
+
+  const storyMilestones = React.useMemo(() => {
+    if (Array.isArray(cms?.story)) {
+      return cms.story;
+    }
+    return weddingConfig.story || [];
+  }, [cms?.story]);
 
   const eventConfig = React.useMemo(() => {
     const base = isGroomSide ? groomEventConfig : weddingConfig.event;
@@ -1340,7 +1377,8 @@ export function LanguageProvider({ children }) {
   const venueConfig = React.useMemo(() => {
     const base = isGroomSide ? groomVenueConfig : weddingConfig.venue;
     const sideCfg = isGroomSide ? cms?.groom : cms?.bride;
-    if (!sideCfg) return base;
+    const etchingSlot = isGroomSide ? media.groom_venue_etching : media.bride_venue_etching;
+    if (!sideCfg) return { ...base, etchingImage: etchingSlot?.src || base.etchingImage };
     return {
       ...base,
       name: sideCfg.venueHostName || base.name,
@@ -1348,8 +1386,9 @@ export function LanguageProvider({ children }) {
       address: sideCfg.address || base.address,
       googleMapsUrl: sideCfg.googleMapsUrl || base.googleMapsUrl,
       embedMapUrl: sideCfg.embedMapUrl || base.embedMapUrl,
+      etchingImage: etchingSlot?.src || sideCfg.venueEtching || base.etchingImage,
     };
-  }, [isGroomSide, cms]);
+  }, [isGroomSide, cms, media]);
 
   // Automatically sync language whenever URL search query changes (?lang=en | zh | vi)
   useEffect(() => {
@@ -1364,6 +1403,7 @@ export function LanguageProvider({ children }) {
       : basePack;
 
     const sharedLang = cms?.shared?.[language];
+    const auxLang = cms?.auxiliary?.[language];
     const sideData = isGroomSide ? cms?.groom : cms?.bride;
     const brideData = cms?.bride;
     const groomData = cms?.groom;
@@ -1373,135 +1413,133 @@ export function LanguageProvider({ children }) {
       hero: { ...sideMerged.hero },
       formal: { ...sideMerged.formal },
       countdown: { ...sideMerged.countdown },
+      scratch: { ...sideMerged.scratch },
       theDay: { ...sideMerged.theDay },
       venue: { ...sideMerged.venue },
+      gallery: {
+        ...sideMerged.gallery,
+        categories: { ...(sideMerged.gallery?.categories || {}) },
+      },
       rsvp: { ...sideMerged.rsvp },
+      quickActions: { ...sideMerged.quickActions },
+      story: { ...sideMerged.story },
       footer: { ...sideMerged.footer },
       envelope: { ...sideMerged.envelope },
     };
 
-    // Apply shared CMS overrides (applies to both Bride & Groom cards in the selected language)
+    // Apply DB-backed Auxiliary UI content across all sections in the selected language
+    if (auxLang) {
+      if (auxLang.envelope) Object.assign(next.envelope, auxLang.envelope);
+      if (auxLang.hero) Object.assign(next.hero, auxLang.hero);
+      if (auxLang.countdown) Object.assign(next.countdown, auxLang.countdown);
+      if (auxLang.formal) Object.assign(next.formal, auxLang.formal);
+      if (auxLang.scratch) {
+        if (auxLang.scratch.promptLine1) next.scratch.promptLine1 = auxLang.scratch.promptLine1;
+        if (auxLang.scratch.promptLine2) next.scratch.promptLine2 = auxLang.scratch.promptLine2;
+        if (auxLang.scratch.tapFallback) next.scratch.tapFallback = auxLang.scratch.tapFallback;
+        const cap = isGroomSide ? auxLang.scratch.groomRevealedCaption : auxLang.scratch.brideRevealedCaption;
+        if (cap) next.scratch.revealedCaption = cap;
+      }
+      if (auxLang.schedule) {
+        if (auxLang.schedule.headingTop) next.theDay.headingTop = auxLang.schedule.headingTop;
+        if (auxLang.schedule.headingBottom) next.theDay.headingBottom = auxLang.schedule.headingBottom;
+      }
+      if (auxLang.venue) Object.assign(next.venue, auxLang.venue);
+      if (auxLang.gallery) {
+        const { categories, brideIntro, groomIntro, ...restGallery } = auxLang.gallery;
+        Object.assign(next.gallery, restGallery);
+        const sideIntro = isGroomSide ? groomIntro : brideIntro;
+        if (sideIntro) next.gallery.intro = sideIntro;
+        if (categories && typeof categories === 'object') {
+          Object.assign(next.gallery.categories, categories);
+        }
+      }
+      if (auxLang.rsvp) Object.assign(next.rsvp, auxLang.rsvp);
+      if (auxLang.quickActions) Object.assign(next.quickActions, auxLang.quickActions);
+      if (auxLang.seo) {
+        const dynTitle = isGroomSide ? auxLang.seo.groomPageTitle : auxLang.seo.bridePageTitle;
+        const dynDesc = isGroomSide ? auxLang.seo.groomDescription : auxLang.seo.brideDescription;
+        if (dynTitle) next.pageTitle = dynTitle;
+        if (dynDesc) next.envelope.invitation = dynDesc;
+      }
+    }
+
+    if (Array.isArray(storyMilestones) && storyMilestones.length > 0) {
+      next.story.milestones = storyMilestones.map((m, idx) => {
+        const defM = sideMerged.story?.milestones?.[idx] || {};
+        const locM = language === 'vi' ? m : m.i18n?.[language] || {};
+        return {
+          ...defM,
+          year: m.year || defM.year,
+          image: m.image || defM.image,
+          position: m.position || defM.position,
+          title: locM.title || m.title || defM.title,
+          subtitle: locM.subtitle || m.subtitle || defM.subtitle,
+          description: locM.description || m.description || defM.description,
+        };
+      });
+    }
+
+    // Apply shared CMS overrides from Neon DB (even when intentionally cleared to empty string)
+    const hasStr = (v) => typeof v === 'string';
     if (sharedLang) {
-      if (sharedLang.announcementLine1) next.formal.announcementLine1 = sharedLang.announcementLine1;
-      if (sharedLang.announcementLine2) next.formal.announcementLine2 = sharedLang.announcementLine2;
-      if (sharedLang.quoteLine1) next.formal.quoteLine1 = sharedLang.quoteLine1;
-      if (sharedLang.quoteLine2) next.formal.quoteLine2 = sharedLang.quoteLine2;
-      if (sharedLang.countdownScript) next.countdown.seeYouSoon = sharedLang.countdownScript;
-      if (sharedLang.rsvpQuote) next.rsvp.quote = sharedLang.rsvpQuote;
-      if (sharedLang.footerLine1) next.footer.line1 = sharedLang.footerLine1;
-      if (sharedLang.footerLine2) next.footer.line2 = sharedLang.footerLine2;
-      if (sharedLang.footerThankYou) next.footer.thankYou = sharedLang.footerThankYou;
+      if (hasStr(sharedLang.announcementLine1)) next.formal.announcementLine1 = sharedLang.announcementLine1;
+      if (hasStr(sharedLang.announcementLine2)) next.formal.announcementLine2 = sharedLang.announcementLine2;
+      if (hasStr(sharedLang.quoteLine1)) next.formal.quoteLine1 = sharedLang.quoteLine1;
+      if (hasStr(sharedLang.quoteLine2)) next.formal.quoteLine2 = sharedLang.quoteLine2;
+      if (hasStr(sharedLang.countdownScript)) next.countdown.seeYouSoon = sharedLang.countdownScript;
+      if (hasStr(sharedLang.rsvpQuote)) next.rsvp.quote = sharedLang.rsvpQuote;
+      if (hasStr(sharedLang.footerLine1)) next.footer.line1 = sharedLang.footerLine1;
+      if (hasStr(sharedLang.footerLine2)) next.footer.line2 = sharedLang.footerLine2;
+      if (hasStr(sharedLang.footerThankYou)) next.footer.thankYou = sharedLang.footerThankYou;
     }
 
     // Apply universal date across VI/EN/ZH
-    if (sideData?.dateShort) {
+    if (hasStr(sideData?.dateShort) && sideData.dateShort) {
       next.hero.date = sideData.dateShort;
     }
 
-    // Apply language-specific Bride & Groom CMS overrides across VI, EN, and ZH
+    // Apply language-specific Bride & Groom CMS overrides from Neon DB across VI, EN, and ZH
     const brideLoc = language === 'vi' ? brideData : brideData?.i18n?.[language];
     const groomLoc = language === 'vi' ? groomData : groomData?.i18n?.[language];
     const sideLoc = isGroomSide ? groomLoc : brideLoc;
 
-    if (brideLoc?.father) next.formal.brideFather = brideLoc.father;
-    if (brideLoc?.mother) next.formal.brideMother = brideLoc.mother;
-    if (groomLoc?.father) next.formal.groomFather = groomLoc.father;
-    if (groomLoc?.mother) next.formal.groomMother = groomLoc.mother;
+    if (hasStr(brideLoc?.father)) next.formal.brideFather = brideLoc.father;
+    if (hasStr(brideLoc?.mother)) next.formal.brideMother = brideLoc.mother;
+    if (hasStr(groomLoc?.father)) next.formal.groomFather = groomLoc.father;
+    if (hasStr(groomLoc?.mother)) next.formal.groomMother = groomLoc.mother;
 
     if (sideLoc) {
-      if (sideLoc.ceremonyTitle) next.envelope.ceremonyHeading = sideLoc.ceremonyTitle;
-      if (sideLoc.cardTitle) {
+      if (hasStr(sideLoc.ceremonyTitle)) next.envelope.ceremonyHeading = sideLoc.ceremonyTitle;
+      if (hasStr(sideLoc.cardTitle)) {
         next.envelope.header = sideLoc.cardTitle;
         next.formal.title = sideLoc.cardTitle;
       }
-      if (sideLoc.timeDayHeader) next.formal.timeDayHeader = sideLoc.timeDayHeader;
-      if (sideLoc.monthBox) next.formal.monthBox = sideLoc.monthBox;
-      if (sideLoc.dayNumber) next.formal.dayNumber = sideLoc.dayNumber;
-      if (sideLoc.yearBox) next.formal.yearBox = sideLoc.yearBox;
-      if (sideLoc.lunarDate) next.formal.lunarDate = sideLoc.lunarDate;
-      if (sideLoc.venueHostName) next.formal.venueHostName = sideLoc.venueHostName;
-      if (sideLoc.address) {
+      if (hasStr(sideLoc.timeDayHeader)) next.formal.timeDayHeader = sideLoc.timeDayHeader;
+      if (hasStr(sideLoc.monthBox)) next.formal.monthBox = sideLoc.monthBox;
+      if (hasStr(sideLoc.dayNumber)) next.formal.dayNumber = sideLoc.dayNumber;
+      if (hasStr(sideLoc.yearBox)) next.formal.yearBox = sideLoc.yearBox;
+      if (hasStr(sideLoc.lunarDate)) next.formal.lunarDate = sideLoc.lunarDate;
+      if (hasStr(sideLoc.venueHostName)) next.formal.venueHostName = sideLoc.venueHostName;
+      if (hasStr(sideLoc.address)) {
         next.formal.venueAddress = sideLoc.address;
         next.formal.address = sideLoc.address;
         next.venue.addressText = sideLoc.address;
       }
-      if (sideLoc.venueHall) {
+      if (hasStr(sideLoc.venueHall)) {
         next.hero.venueTitle = sideLoc.venueHall;
         next.venue.hall = sideLoc.venueHall;
       }
-      if (sideLoc.regionCaps) next.venue.regionCaps = sideLoc.regionCaps;
-      if (sideLoc.venueIntro) next.venue.para1 = sideLoc.venueIntro;
-      if (sideLoc.rsvpSubtitle) next.rsvp.formSubtitle = sideLoc.rsvpSubtitle;
-      if (Array.isArray(sideLoc.scheduleItems) && sideLoc.scheduleItems.length > 0) {
+      if (hasStr(sideLoc.regionCaps)) next.venue.regionCaps = sideLoc.regionCaps;
+      if (hasStr(sideLoc.venueIntro)) next.venue.para1 = sideLoc.venueIntro;
+      if (hasStr(sideLoc.rsvpSubtitle)) next.rsvp.formSubtitle = sideLoc.rsvpSubtitle;
+      if (Array.isArray(sideLoc.scheduleItems)) {
         next.theDay.items = sideLoc.scheduleItems;
       }
     }
 
     return next;
-  }, [basePack, isGroomSide, language, cms]);
-
-  // Keep <html lang="...">, document.title, and Open Graph meta tags synced with active side & language
-  useEffect(() => {
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = t.htmlLang || language;
-      if (document.getElementById('invitation-not-found')) {
-        document.title = `404 — ${t.notFound.title}`;
-        return;
-      }
-      if (!location.pathname.includes('admin')) {
-        if (t.pageTitle) {
-          document.title = t.pageTitle;
-        }
-        const activeCouple =
-          language === 'zh'
-            ? chineseCouple
-            : language === 'en'
-              ? englishCouple
-              : weddingConfig;
-        const firstFull = isGroomSide ? activeCouple.groom.name : activeCouple.bride.name;
-        const secondFull = isGroomSide ? activeCouple.bride.name : activeCouple.groom.name;
-        const suffix =
-          language === 'en'
-            ? isGroomSide
-              ? "Groom's Wedding Invitation"
-              : "Bride's Wedding Invitation"
-            : language === 'zh'
-              ? isGroomSide
-                ? '新婚喜宴请柬'
-                : '女方婚礼请柬'
-              : isGroomSide
-                ? 'Thiệp Mời Lễ Thành Hôn'
-                : 'Thiệp Mời Lễ Vu Quy';
-        const dynamicOgTitle = `${firstFull} & ${secondFull} — ${suffix}`;
-        const dynamicDesc = t.envelope?.invitation || '';
-
-        const setMeta = (selector, value) => {
-          if (!value) return;
-          const el = document.querySelector(selector);
-          if (el) el.setAttribute('content', value);
-        };
-        setMeta('meta[property="og:title"]', dynamicOgTitle);
-        setMeta('meta[name="twitter:title"]', dynamicOgTitle);
-        setMeta('meta[property="og:description"]', dynamicDesc);
-        setMeta('meta[name="twitter:description"]', dynamicDesc);
-        setMeta('meta[name="description"]', dynamicDesc);
-      }
-    }
-  }, [t, language, isGroomSide, location.pathname, location.search]);
-
-  const setLanguage = (lang) => {
-    if (translations[lang]) {
-      setLanguageState(lang);
-    } else {
-      setLanguageState('vi');
-    }
-  };
-
-  const toggleLanguage = () => {
-    const order = ['vi', 'en', 'zh'];
-    const nextIdx = (order.indexOf(language) + 1) % order.length;
-    setLanguage(order[nextIdx]);
-  };
+  }, [basePack, isGroomSide, language, cms, storyMilestones]);
 
   const { bride, groom } = React.useMemo(() => {
     const baseCouple =
@@ -1521,6 +1559,8 @@ export function LanguageProvider({ children }) {
         ...baseCouple.bride,
         phone: bCms?.phone || baseCouple.bride.phone,
         dob: bCms?.dob || baseCouple.bride.dob,
+        avatar: media.bride_avatar?.src || bCms?.avatar || baseCouple.bride.avatar,
+        bio: bLoc?.bio || bCms?.bio || baseCouple.bride.bio,
         ...(bLoc
           ? {
               name: bLoc.fullName || baseCouple.bride.name,
@@ -1532,6 +1572,8 @@ export function LanguageProvider({ children }) {
         ...baseCouple.groom,
         phone: gCms?.phone || baseCouple.groom.phone,
         dob: gCms?.dob || baseCouple.groom.dob,
+        avatar: media.groom_avatar?.src || gCms?.avatar || baseCouple.groom.avatar,
+        bio: gLoc?.bio || gCms?.bio || baseCouple.groom.bio,
         ...(gLoc
           ? {
               name: gLoc.fullName || baseCouple.groom.name,
@@ -1540,7 +1582,91 @@ export function LanguageProvider({ children }) {
           : {}),
       },
     };
-  }, [language, cms]);
+  }, [language, cms, media]);
+
+  const rsvpSideOptions = React.useMemo(() => {
+    const activeSideKey = isGroomSide ? 'groom' : 'bride';
+    const rawOptions = Array.isArray(cms?.[activeSideKey]?.rsvpSideOptions)
+      ? cms[activeSideKey].rsvpSideOptions
+      : buildDefaultRsvpSideOptions(activeSideKey);
+
+    return rawOptions
+      .filter((opt) => opt && opt.enabled !== false && opt.id)
+      .map((opt) => {
+        const localizedLabel =
+          (typeof opt.label === 'object' ? opt.label?.[language] || opt.label?.vi : opt.label) ||
+          (opt.id === 'groom'
+            ? t.rsvp.sideGroom
+            : opt.id === 'bride'
+              ? t.rsvp.sideBride
+              : opt.id === 'mutual'
+                ? t.rsvp.sideMutual
+                : opt.id);
+        return {
+          id: String(opt.id),
+          label: String(localizedLabel),
+        };
+      });
+  }, [cms, isGroomSide, language, t.rsvp]);
+
+  // Keep <html lang="...">, document.title, and Open Graph meta tags synced with active side & language
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = t.htmlLang || language;
+      if (document.getElementById('invitation-not-found')) {
+        document.title = `404 — ${t.notFound.title}`;
+        return;
+      }
+      if (!location.pathname.includes('admin')) {
+        const firstFull = isGroomSide ? groom.name : bride.name;
+        const secondFull = isGroomSide ? bride.name : groom.name;
+        const suffix =
+          t.formal?.title ||
+          (language === 'en'
+            ? isGroomSide
+              ? "Groom's Wedding Invitation"
+              : "Bride's Wedding Invitation"
+            : language === 'zh'
+              ? isGroomSide
+                ? '新婚喜宴请柬'
+                : '女方婚礼请柬'
+              : isGroomSide
+                ? 'Thiệp Mời Lễ Thành Hôn'
+                : 'Thiệp Mời Lễ Vu Quy');
+        const dateStr = t.hero?.date || (isGroomSide ? '24.01.2027' : '17.01.2027');
+        const seoCfg = cms?.auxiliary?.[language]?.seo;
+        const customPageTitle = isGroomSide ? seoCfg?.groomPageTitle : seoCfg?.bridePageTitle;
+        document.title = customPageTitle || `${suffix} | ${firstFull} & ${secondFull} • ${dateStr}`;
+        const dynamicOgTitle = customPageTitle || `${firstFull} & ${secondFull} — ${suffix}`;
+        const dynamicDesc = t.envelope?.invitation || '';
+
+        const setMeta = (selector, value) => {
+          if (!value) return;
+          const el = document.querySelector(selector);
+          if (el) el.setAttribute('content', value);
+        };
+        setMeta('meta[property="og:title"]', dynamicOgTitle);
+        setMeta('meta[name="twitter:title"]', dynamicOgTitle);
+        setMeta('meta[property="og:description"]', dynamicDesc);
+        setMeta('meta[name="twitter:description"]', dynamicDesc);
+        setMeta('meta[name="description"]', dynamicDesc);
+      }
+    }
+  }, [t, language, isGroomSide, bride.name, groom.name, location.pathname, location.search]);
+
+  const setLanguage = (lang) => {
+    if (translations[lang]) {
+      setLanguageState(lang);
+    } else {
+      setLanguageState('vi');
+    }
+  };
+
+  const toggleLanguage = () => {
+    const order = ['vi', 'en', 'zh'];
+    const nextIdx = (order.indexOf(language) + 1) % order.length;
+    setLanguage(order[nextIdx]);
+  };
 
   return (
     <LanguageContext.Provider
@@ -1555,6 +1681,15 @@ export function LanguageProvider({ children }) {
         isGroomSide,
         eventConfig,
         venueConfig,
+        themeConfig,
+        media,
+        galleryPhotos,
+        storyMilestones,
+        rsvpSideOptions,
+        cmsSettings: cms,
+        hasCachedDbSettings: settingsRevision !== null,
+        hydratedFromServer,
+        hydrationSettled,
       }}
     >
       {children}

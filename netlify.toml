@@ -1,55 +1,134 @@
-# Netlify Configuration for Wedding Invitation Application
+# ==============================================================================
+# Unified Full-Stack Netlify Configuration (Frontend Vite SPA + Backend API)
+# ==============================================================================
+# - Frontend (React 19 + Vite 6): built from `client/` -> published at `client/dist`
+# - Backend API (Serverless Node 20): bundled from `netlify/functions/` -> `/api/*`
+# - Scheduled Retry Worker: `netlify/functions/rsvp-make-retry.mjs` (every 15 mins)
+# - Dynamic Social Preview (Zalo / FB / Messenger): `netlify/edge-functions/og-meta.js`
+#
+# IMPORTANT IN NETLIFY UI (Site configuration -> Build & deploy -> Build settings):
+#   - Base directory: leave BLANK (repository root)
+#   - Environment variables:
+#       1. DATABASE_URL     = postgresql://... (Neon Pooled connection string)
+#       2. MAKE_WEBHOOK_URL = https://hook.eu1.make.com/... (Make.com RSVP webhook)
+# ==============================================================================
 
 [build]
-  # Build client from root
-  command = "npm --prefix client install && npm --prefix client run build"
+  base = ""
+  command = "npm install --no-audit --no-fund && npm --prefix client install --include=dev --no-audit --no-fund && npm --prefix client run build"
   publish = "client/dist"
   functions = "netlify/functions"
   edge_functions = "netlify/edge-functions"
 
-[[edge_functions]]
-  path = "/*"
-  excludedPath = ["/assets/*", "/audio/*", "/photos/*", "/mauve-theme/*", "/flowers/*", "/videos/*", "/api/*", "/*.webp", "/*.jpg", "/*.png", "/*.m4a", "/*.mp4", "/*.ico"]
-  function = "og-meta"
-
 [build.environment]
   NODE_VERSION = "20"
+  NPM_FLAGS = "--no-audit --no-fund"
+  VITE_API_URL = ""
 
-# Route /api/rsvp requests to Netlify Serverless Function
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+  external_node_modules = ["pg-native"]
+
+[functions."rsvp-make-retry"]
+  schedule = "*/15 * * * *"
+
+[dev]
+  framework = "#custom"
+  command = "npm --prefix client run dev"
+  targetPort = 5173
+  port = 8888
+  autoLaunch = false
+
+# ------------------------------------------------------------------------------
+# Edge Function: Side-Aware & Language-Aware Open Graph Meta Tags
+# ------------------------------------------------------------------------------
+[[edge_functions]]
+  path = "/*"
+  excludedPath = [
+    "/assets/*",
+    "/audio/*",
+    "/photos/*",
+    "/mauve-theme/*",
+    "/flowers/*",
+    "/videos/*",
+    "/api/*",
+    "/.netlify/*",
+    "/*.webp",
+    "/*.jpg",
+    "/*.jpeg",
+    "/*.png",
+    "/*.svg",
+    "/*.m4a",
+    "/*.mp4",
+    "/*.ico",
+    "/*.css",
+    "/*.js",
+    "/*.json",
+    "/*.woff2",
+  ]
+  function = "og-meta"
+
+# ------------------------------------------------------------------------------
+# Backend Serverless API Routes (/api/* -> /.netlify/functions/*)
+# ------------------------------------------------------------------------------
+[[redirects]]
+  from = "/api/admin/session/*"
+  to = "/.netlify/functions/admin-session/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/admin/session"
+  to = "/.netlify/functions/admin-session"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/api/rsvp/*"
-  to = "/.netlify/functions/rsvp"
+  to = "/.netlify/functions/rsvp/:splat"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/rsvp"
   to = "/.netlify/functions/rsvp"
   status = 200
+  force = true
 
-# Route /api/cms requests to Netlify Serverless Function
 [[redirects]]
   from = "/api/cms/*"
-  to = "/.netlify/functions/cms"
+  to = "/.netlify/functions/cms/:splat"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/cms"
   to = "/.netlify/functions/cms"
   status = 200
+  force = true
 
-# Route /api/health requests to Netlify Serverless Function
+[[redirects]]
+  from = "/api/health/*"
+  to = "/.netlify/functions/health/:splat"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/api/health"
   to = "/.netlify/functions/health"
   status = 200
+  force = true
 
-# Single Page Application (SPA) routing fallback
+# Single Page Application (SPA) routing fallback for Frontend routes
 [[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
 
-# Performance and Security Headers
+# ------------------------------------------------------------------------------
+# Performance, Byte-Range Audio/Video Streaming & Security Headers
+# ------------------------------------------------------------------------------
 [[headers]]
   for = "/assets/*"
   [headers.values]
@@ -57,6 +136,12 @@
 
 [[headers]]
   for = "/audio/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+    Accept-Ranges = "bytes"
+
+[[headers]]
+  for = "/videos/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
     Accept-Ranges = "bytes"
@@ -70,6 +155,26 @@
   for = "/mauve-theme/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/flowers/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate"
+
+[[headers]]
+  for = "/.netlify/functions/*"
+  [headers.values]
+    Cache-Control = "no-store, no-cache, must-revalidate"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
 
 [[headers]]
   for = "/*"

@@ -8,8 +8,9 @@
   border-radius: 50%;
   pointer-events: none;
   z-index: 99999;
-  transform: translate(-50%, -50%);
-  transition: width 0.2s, height 0.2s, background-color 0.2s;
+  opacity: 0;
+  transform: translate3d(-100px, -100px, 0) translate(-50%, -50%);
+  transition: width 0.2s, height 0.2s, background-color 0.2s, opacity 0.16s ease;
   box-shadow: 0 0 12px rgba(143, 126, 137, 0.55);
 }
 
@@ -23,11 +24,18 @@
   border-radius: 50%;
   pointer-events: none;
   z-index: 99998;
-  transform: translate(-50%, -50%);
+  opacity: 0;
+  transform: translate3d(-100px, -100px, 0) translate(-50%, -50%);
   transition: width 0.3s var(--ease-luxury),
               height 0.3s var(--ease-luxury),
               border-color 0.3s,
-              background-color 0.3s;
+              background-color 0.3s,
+              opacity 0.18s ease;
+}
+
+.cursorDot[data-visible='true'],
+.cursorRing[data-visible='true'] {
+  opacity: 1;
 }
 
 .cursorRing.isHovering {

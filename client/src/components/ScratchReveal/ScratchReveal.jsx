@@ -52,7 +52,23 @@ function shuffleOrder(total, avoidFirst) {
  * framing a royal diamond-and-pearl oval cameo locket that plays a 4-second randomized couple video-slideshow once revealed.
  */
 export default function ScratchReveal() {
-  const { t, bride, groom, isGroomSide } = useLanguage();
+  const { t, bride, groom, isGroomSide, media, galleryPhotos } = useLanguage();
+  const cameoSlides = React.useMemo(() => {
+    const primarySrc = media?.couple_photo?.src || weddingConfig.couplePhoto || '/photos/tuan-1515.webp';
+    const primaryPos = media?.couple_photo?.position || '48% 8%';
+    if (Array.isArray(galleryPhotos)) {
+      const fromDbGallery = galleryPhotos
+        .filter((p) => p && p.src && p.inCameo !== false && p.src !== primarySrc)
+        .map((p) => ({
+          src: p.src,
+          pos: p.cameoPosition || p.position || '50% 34%',
+          zoom: Number(p.cameoZoom) || 1.16,
+        }));
+      return [{ src: primarySrc, pos: primaryPos, zoom: 1.0 }, ...fromDbGallery];
+    }
+    return [{ src: primarySrc, pos: primaryPos, zoom: 1.0 }, ...CAMEO_COUPLE_SLIDES.slice(1)];
+  }, [media?.couple_photo?.src, media?.couple_photo?.position, galleryPhotos]);
+
   const sectionRef = useRef(null);
   const canvasRef = useRef(null);
   const isDrawingRef = useRef(false);
@@ -62,8 +78,14 @@ export default function ScratchReveal() {
   const [isRevealed, setIsRevealed] = useState(false);
   const [isInView, setIsInView] = useState(false);
 
-  const [activeSlide, setActiveSlide] = useState(() => ({ ...CAMEO_COUPLE_SLIDES[0], key: 0 }));
+  const [activeSlide, setActiveSlide] = useState(() => ({ ...cameoSlides[0], key: 0 }));
   const [prevSlide, setPrevSlide] = useState(null);
+
+  useEffect(() => {
+    if (!isRevealed && cameoSlides[0]) {
+      setActiveSlide((prev) => ({ ...cameoSlides[0], key: prev.key + 1 }));
+    }
+  }, [cameoSlides, isRevealed]);
 
   useEffect(() => {
     const el = sectionRef.current;
@@ -80,18 +102,19 @@ export default function ScratchReveal() {
   }, []);
 
   useEffect(() => {
-    if (!isRevealed) return undefined;
+    if (!isRevealed || cameoSlides.length < 2) return undefined;
 
-    let current = { ...CAMEO_COUPLE_SLIDES[0], key: 0 };
-    let order = shuffleOrder(CAMEO_COUPLE_SLIDES.length, 0).slice(1);
+    let current = { ...cameoSlides[0], key: 0 };
+    let order = shuffleOrder(cameoSlides.length, 0).slice(1);
     let timer;
     let cancelled = false;
 
     function scheduleSlide() {
       if (!order.length) {
-        order = shuffleOrder(CAMEO_COUPLE_SLIDES.length);
+        order = shuffleOrder(cameoSlides.length);
       }
-      const next = CAMEO_COUPLE_SLIDES[order.shift()];
+      const next = cameoSlides[order.shift()];
+      if (!next) return;
       const image = new Image();
       // Keep the current portrait visible while the next original is arriving.
       const ready = new Promise((resolve) => {
@@ -117,7 +140,7 @@ export default function ScratchReveal() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isRevealed]);
+  }, [isRevealed, cameoSlides]);
 
   const paintFoil = useCallback(() => {
     const canvas = canvasRef.current;
@@ -281,7 +304,7 @@ export default function ScratchReveal() {
     >
       {/* Full-bleed seamless iridescent Mother-of-Pearl backdrop */}
       <img
-        src="/mauve-theme/mother-of-pearl.webp"
+        src={media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp'}
         alt=""
         className={styles.nacreBg}
         loading="eager"
@@ -292,7 +315,7 @@ export default function ScratchReveal() {
       {/* Photorealistic 3D Hand-Set Crystal Rhinestone & Pearl Frame directly on the main Mother-of-Pearl background */}
       <div className={styles.jeweledStage}>
         <img
-          src="/mauve-theme/jeweled-frame-cutout.webp?v=4"
+          src={media?.jeweled_frame?.src || '/mauve-theme/jeweled-frame-cutout.webp?v=4'}
           alt=""
           className={styles.jeweledFrameImg}
           loading="eager"

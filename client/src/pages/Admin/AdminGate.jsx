@@ -1,76 +1,53 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { LockKeyhole } from 'lucide-react';
+import {
+  ADMIN_SESSION_CLEARED,
+  ADMIN_SESSION_KEY,
+  clearAdminSession,
+  readAdminSession,
+  storeAdminSession,
+  unlockAdmin,
+  validateAdminSession,
+} from '../../services/adminSession';
 import styles from './AdminGate.module.css';
 
-const verifier = __ADMIN_PIN_VERIFIER__;
-const storageKey = 'wedding.admin.access';
-const accessDuration = 24 * 60 * 60 * 1000;
-
-function readAccessExpiry() {
-  if (!verifier) return 0;
-  try {
-    const access = JSON.parse(localStorage.getItem(storageKey));
-    const remaining = access?.expiresAt - Date.now();
-    if (
-      access?.fingerprint === verifier.fingerprint &&
-      Number.isSafeInteger(access.expiresAt) &&
-      remaining > 0 &&
-      remaining <= accessDuration
-    ) {
-      return access.expiresAt;
-    }
-  } catch {
-    // Treat unavailable or unreadable browser storage as locked.
-  }
-  return 0;
-}
-
-async function matchesPin(pin) {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return false;
-
-  const encoder = new TextEncoder();
-  const key = await subtle.importKey('raw', encoder.encode(pin), 'PBKDF2', false, ['deriveBits']);
-  const bits = await subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      hash: 'SHA-256',
-      salt: encoder.encode(verifier.salt),
-      iterations: verifier.iterations,
-    },
-    key,
-    256,
+function AdminWorkspaceShell() {
+  return (
+    <div className={styles.workspaceFallback} aria-busy="true">
+      <aside className={styles.workspaceSidebar} aria-hidden="true" />
+      <div className={styles.workspaceMain}>
+        <div className={styles.workspaceHeader} aria-hidden="true" />
+      </div>
+    </div>
   );
-
-  const fingerprint = Array.from(new Uint8Array(bits), byte =>
-    byte.toString(16).padStart(2, '0'),
-  ).join('');
-  return fingerprint === verifier.fingerprint;
 }
 
-function AdminPinForm({ onUnlock }) {
+function AdminPinForm({ onUnlock, restoreError }) {
   const pinRef = useRef(null);
   const [error, setError] = useState('');
   const [checking, setChecking] = useState(false);
-  const unavailable = !verifier
-    ? 'Mã truy cập Admin chưa được cấu hình.'
-    : !globalThis.crypto?.subtle
-      ? 'Mở trang qua HTTPS hoặc localhost để nhập mã.'
-      : '';
+  const [edited, setEdited] = useState(false);
+  const message = error || (!edited && restoreError);
+
+  useEffect(() => {
+    void import('./Admin');
+  }, []);
 
   function handlePinChange(event) {
     const input = event.currentTarget;
     input.value = input.value.replace(/[^0-9]/g, '');
-    if (error) setError('');
+    setError('');
+    setEdited(true);
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (unavailable || checking) return;
+    if (checking) return;
 
     const input = pinRef.current;
     const pin = input.value;
+    setEdited(true);
     if (!pin) {
       setError('Vui lòng nhập mã truy cập.');
       input.focus();
@@ -79,22 +56,20 @@ function AdminPinForm({ onUnlock }) {
 
     setChecking(true);
     setError('');
-    let matched;
     try {
-      matched = pin.length === verifier.digits && await matchesPin(pin);
-    } catch {
-      setError('Không thể kiểm tra mã. Vui lòng thử lại.');
+      const session = await unlockAdmin(pin);
+      onUnlock(session);
+    } catch (requestError) {
+      setError(
+        requestError?.status
+          ? requestError.message
+          : 'Không thể kiểm tra mã. Vui lòng thử lại.'
+      );
+      input.focus();
     } finally {
       input.value = '';
       setChecking(false);
     }
-
-    if (matched) {
-      onUnlock();
-      return;
-    }
-    if (matched === false) setError('Mã truy cập không đúng. Vui lòng thử lại.');
-    input.focus();
   }
 
   return (
@@ -102,6 +77,7 @@ function AdminPinForm({ onUnlock }) {
       <form
         className={styles.panel}
         aria-labelledby="admin-unlock-title"
+        aria-busy={checking}
         onSubmit={handleSubmit}
         noValidate
       >
@@ -119,26 +95,23 @@ function AdminPinForm({ onUnlock }) {
           type="password"
           inputMode="numeric"
           autoComplete="off"
-          aria-describedby={error || unavailable ? 'admin-pin-message' : undefined}
+          aria-describedby={message ? 'admin-pin-message' : undefined}
           aria-invalid={error ? true : undefined}
           placeholder="Nhập mã số"
-          disabled={Boolean(unavailable)}
           readOnly={checking}
+          maxLength={32}
           onChange={handlePinChange}
           required
         />
 
-        {unavailable && (
-          <p id="admin-pin-message" className={styles.notice} role="status">{unavailable}</p>
-        )}
-        {error && (
-          <p id="admin-pin-message" className={styles.error} role="alert">{error}</p>
+        {message && (
+          <p id="admin-pin-message" className={styles.error} role="alert">{message}</p>
         )}
 
         <button
           className={styles.submit}
           type="submit"
-          disabled={Boolean(unavailable) || checking}
+          disabled={checking}
         >
           {checking ? 'Đang kiểm tra…' : 'Mở Admin'}
         </button>
@@ -148,24 +121,72 @@ function AdminPinForm({ onUnlock }) {
 }
 
 export default function AdminGate() {
-  const [expiresAt, setExpiresAt] = useState(readAccessExpiry);
+  // Optimistically hydrate unexpired local 24h session immediately on mount so reloading `/admin`
+  // NEVER flashes the "Mở khóa Admin / Đang kiểm tra phiên đăng nhập..." screen.
+  const [session, setSession] = useState(() => readAdminSession());
+  const [restoreError, setRestoreError] = useState('');
 
   useEffect(() => {
-    function syncAccess(event) {
-      if (event.key === storageKey || event.key === null) {
-        setExpiresAt(readAccessExpiry());
+    let pending;
+
+    function resetSession() {
+      pending?.abort();
+      setSession(null);
+      setRestoreError('');
+    }
+
+    async function revalidateSession() {
+      pending?.abort();
+      const saved = readAdminSession();
+      if (!saved) {
+        setSession(null);
+        return;
+      }
+
+      // Render Admin immediately using the unexpired local session, then verify silently in background
+      setSession((current) =>
+        current?.token === saved.token && current?.expiresAt === saved.expiresAt ? current : saved
+      );
+      setRestoreError('');
+
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const verified = await validateAdminSession(saved, controller.signal);
+        if (!controller.signal.aborted && readAdminSession()?.token === verified.token) {
+          storeAdminSession(verified);
+          setSession(verified);
+        }
+      } catch (requestError) {
+        if (controller.signal.aborted) return;
+        if (requestError?.status === 401) {
+          clearAdminSession(saved.token);
+          setRestoreError('Phiên đăng nhập đã hết hạn. Vui lòng nhập lại mã truy cập.');
+        }
       }
     }
 
-    window.addEventListener('storage', syncAccess);
-    return () => window.removeEventListener('storage', syncAccess);
+    function syncStorage(event) {
+      if (event.key === ADMIN_SESSION_KEY || event.key === null) void revalidateSession();
+    }
+
+    window.addEventListener('storage', syncStorage);
+    window.addEventListener(ADMIN_SESSION_CLEARED, resetSession);
+    void revalidateSession();
+
+    return () => {
+      pending?.abort();
+      window.removeEventListener('storage', syncStorage);
+      window.removeEventListener(ADMIN_SESSION_CLEARED, resetSession);
+    };
   }, []);
 
   useEffect(() => {
-    if (!expiresAt) return undefined;
+    if (!session) return undefined;
+    const { token, expiresAt } = session;
 
     function checkExpiry() {
-      if (Date.now() >= expiresAt) setExpiresAt(0);
+      if (Date.now() >= expiresAt) clearAdminSession(token);
     }
 
     const timer = window.setTimeout(checkExpiry, Math.max(0, expiresAt - Date.now()));
@@ -178,20 +199,13 @@ export default function AdminGate() {
       window.removeEventListener('pageshow', checkExpiry);
       document.removeEventListener('visibilitychange', checkExpiry);
     };
-  }, [expiresAt]);
+  }, [session]);
 
-  function grantAccess() {
-    const expiry = Date.now() + accessDuration;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify({
-        fingerprint: verifier.fingerprint,
-        expiresAt: expiry,
-      }));
-    } catch {
-      // Keep access in memory while this Admin view is open.
-    }
-    setExpiresAt(expiry);
-  }
-
-  return expiresAt ? <Outlet /> : <AdminPinForm onUnlock={grantAccess} />;
+  return session
+    ? (
+      <Suspense fallback={<AdminWorkspaceShell />}>
+        <Outlet />
+      </Suspense>
+    )
+    : <AdminPinForm onUnlock={setSession} restoreError={restoreError} />;
 }

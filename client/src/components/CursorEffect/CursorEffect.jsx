@@ -3,6 +3,7 @@ import styles from './CursorEffect.module.css';
 
 export default function CursorEffect() {
   const [isSupported, setIsSupported] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
   const [isHovering, setIsHovering] = useState(false);
 
   const dotRef = useRef(null);
@@ -10,6 +11,7 @@ export default function CursorEffect() {
 
   const mousePos = useRef({ x: -100, y: -100 });
   const ringPos = useRef({ x: -100, y: -100 });
+  const hasMoved = useRef(false);
 
   useEffect(() => {
     // Check if device supports fine pointer (mouse, not touch)
@@ -41,6 +43,11 @@ export default function CursorEffect() {
 
     const handleMouseMove = (e) => {
       mousePos.current = { x: e.clientX, y: e.clientY };
+      if (!hasMoved.current) {
+        hasMoved.current = true;
+        ringPos.current = { x: e.clientX, y: e.clientY };
+        setIsVisible(true);
+      }
 
       if (dotRef.current) {
         dotRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
@@ -48,6 +55,11 @@ export default function CursorEffect() {
       if (!animationFrameId) {
         animationFrameId = requestAnimationFrame(animateRing);
       }
+    };
+
+    const handleMouseLeave = () => {
+      hasMoved.current = false;
+      setIsVisible(false);
     };
 
     const handleMouseOver = (e) => {
@@ -68,10 +80,12 @@ export default function CursorEffect() {
 
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
     window.addEventListener('mouseover', handleMouseOver, { passive: true });
+    document.addEventListener('mouseleave', handleMouseLeave);
 
     return () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseover', handleMouseOver);
+      document.removeEventListener('mouseleave', handleMouseLeave);
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
   }, []);
@@ -82,10 +96,12 @@ export default function CursorEffect() {
     <>
       <div
         ref={dotRef}
+        data-visible={isVisible ? 'true' : 'false'}
         className={`${styles.cursorDot} ${isHovering ? styles.isHovering : ''}`}
       />
       <div
         ref={ringRef}
+        data-visible={isVisible ? 'true' : 'false'}
         className={`${styles.cursorRing} ${isHovering ? styles.isHovering : ''}`}
       />
     </>

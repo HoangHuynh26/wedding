@@ -1,4 +1,10 @@
-# Netlify Redirects for API & SPA
-/api/rsvp    /.netlify/functions/rsvp    200
-/api/health  /.netlify/functions/health  200
-/*           /index.html                 200
+# Netlify Redirects for Backend Serverless API & Frontend SPA
+/api/admin/session/*  /.netlify/functions/admin-session/:splat  200!
+/api/admin/session    /.netlify/functions/admin-session         200!
+/api/rsvp/*           /.netlify/functions/rsvp/:splat           200!
+/api/rsvp             /.netlify/functions/rsvp                  200!
+/api/cms/*            /.netlify/functions/cms/:splat            200!
+/api/cms              /.netlify/functions/cms                   200!
+/api/health/*         /.netlify/functions/health/:splat         200!
+/api/health           /.netlify/functions/health                200!
+/*                    /index.html                               200

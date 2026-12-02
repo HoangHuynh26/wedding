@@ -51,7 +51,7 @@ function CrystalInlay() {
  * scalloped baroque medallion with airy plum-charcoal editorial & calligraphy typography.
  */
 export default function WeddingHero({ phase, children }) {
-  const { language, t, bride, groom, isGroomSide, eventConfig } = useLanguage();
+  const { language, t, bride, groom, isGroomSide, eventConfig, media } = useLanguage();
   // Reveal text content ONLY after the bow & silk veil curtains have completely finished opening
   const isRevealed = phase === 'open';
 
@@ -77,14 +77,14 @@ export default function WeddingHero({ phase, children }) {
         <picture className={styles.embossedPicture}>
           <source
             media="(min-aspect-ratio: 105/100)"
-            srcSet="/mauve-theme/embossed-rose-card-wide.webp?v=6"
+            srcSet={media?.hero_card_bg_wide?.src || '/mauve-theme/embossed-rose-card-wide.webp?v=6'}
           />
           <source
             media="(min-aspect-ratio: 62/100)"
-            srcSet="/mauve-theme/embossed-rose-card-tablet.webp?v=6"
+            srcSet={media?.hero_card_bg_tablet?.src || '/mauve-theme/embossed-rose-card-tablet.webp?v=6'}
           />
           <img
-            src="/mauve-theme/embossed-rose-card.webp?v=7"
+            src={media?.hero_card_bg?.src || '/mauve-theme/embossed-rose-card.webp?v=7'}
             alt=""
             className={styles.embossedBg}
             fetchPriority="high"

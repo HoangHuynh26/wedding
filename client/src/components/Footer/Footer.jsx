@@ -20,7 +20,7 @@ function Divider() {
 }
 
 export default function Footer() {
-  const { t } = useLanguage();
+  const { t, media, themeConfig } = useLanguage();
   const prefersReducedMotion = useReducedMotion();
 
   const line1 =
@@ -30,13 +30,18 @@ export default function Footer() {
     t.footer?.line2 ||
     'Sự hiện diện của Quý khách chính là món quà ý nghĩa nhất dành cho chúng tôi.';
   const thankYou = t.footer?.thankYou || 'Thank you!';
+  const creditLabel = themeConfig?.creditLabel || 'Hoàng Huynh';
+  const creditUrl = themeConfig?.creditUrl || 'https://hoanghuynh-portfolio.netlify.app/';
 
   return (
     <footer id="footer" className={styles.footer} role="contentinfo">
       <picture className={styles.artwork} aria-hidden="true">
-        <source media="(min-width: 768px)" srcSet="/mauve-theme/footer-velvet-wide.webp" />
+        <source
+          media="(min-width: 768px)"
+          srcSet={media?.footer_velvet_wide?.src || '/mauve-theme/footer-velvet-wide.webp'}
+        />
         <img
-          src="/mauve-theme/footer-velvet-mobile.webp"
+          src={media?.footer_velvet_mobile?.src || '/mauve-theme/footer-velvet-mobile.webp'}
           alt=""
           width="960"
           height="1200"
@@ -64,8 +69,8 @@ export default function Footer() {
         <p className={styles.thankYouScript}>{thankYou}</p>
         <p className={styles.credit}>
           Powered by{' '}
-          <a href="https://hoanghuynh-portfolio.netlify.app/" target="_blank" rel="noopener noreferrer">
-            Hoàng Huynh
+          <a href={creditUrl} target="_blank" rel="noopener noreferrer">
+            {creditLabel}
           </a>
         </p>
       </motion.div>

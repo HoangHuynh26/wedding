@@ -7,8 +7,18 @@
     "client": "npm --prefix client run dev",
     "start": "node server/src/server.js",
     "build": "npm --prefix client run build",
-    "build:all": "npm --prefix client install && npm --prefix client run build",
-    "netlify:build": "npm --prefix client install && npm --prefix client run build"
+    "build:all": "npm install --no-audit --no-fund && npm --prefix client install --include=dev --no-audit --no-fund && npm --prefix client run build",
+    "netlify:build": "npm install --no-audit --no-fund && npm --prefix client install --include=dev --no-audit --no-fund && npm --prefix client run build"
   },
-  "keywords": ["wedding", "invitation", "react", "express"]
+  "keywords": [
+    "wedding",
+    "invitation",
+    "react",
+    "express"
+  ],
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12",
+    "bcryptjs": "^3.0.3",
+    "pg": "^8.23.1"
+  }
 }

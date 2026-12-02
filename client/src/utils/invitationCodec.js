@@ -9,6 +9,8 @@ const INVITER_SLUG_TO_VI = {
   'chu-re': 'Chú rể Đình Huy',
   'nha-gai': 'Gia đình Nhà Gái',
   'nha-trai': 'Gia đình Nhà Trai',
+  'ba-me-co-dau': 'Ba Mẹ Cô dâu',
+  'ba-me-chu-re': 'Ba Mẹ Chú rể',
   'hien-huy': 'Thu Hiền & Đình Huy',
   'huy-hien': 'Đình Huy & Thu Hiền',
 };
@@ -18,6 +20,8 @@ const VI_TO_INVITER_SLUG = {
   'chu re dinh huy': 'chu-re',
   'gia dinh nha gai': 'nha-gai',
   'gia dinh nha trai': 'nha-trai',
+  'ba me co dau': 'ba-me-co-dau',
+  'ba me chu re': 'ba-me-chu-re',
   'thu hien & dinh huy': 'hien-huy',
   'dinh huy & thu hien': 'huy-hien',
 };

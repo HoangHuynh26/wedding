@@ -97,7 +97,7 @@ const PHOTO_I18N = {
 };
 
 export default function Gallery() {
-  const { t, language, bride, groom, isGroomSide } = useLanguage();
+  const { t, language, bride, groom, isGroomSide, galleryPhotos } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [activeIndex, setActiveIndex] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState(null);
@@ -112,34 +112,46 @@ export default function Gallery() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Assemble full photo collection — strictly all 40 studio "file le" photos (Couple shots first, AB 15 TO excluded)
+  // Assemble full photo collection — strictly DB-backed gallery photos from Neon Database
   const allPhotos = useMemo(() => {
+    const sourcePhotos = Array.isArray(galleryPhotos) ? galleryPhotos : weddingConfig.gallery;
     const coupleFallback = isGroomSide
       ? `${groom.shortName} & ${bride.shortName}`
       : `${bride.shortName} & ${groom.shortName}`;
-    return weddingConfig.gallery.map((photo) => {
-      let localizedTitle = language === 'zh' ? '婚纱纪念照' : photo.title || coupleFallback;
-      let localizedCaption = language === 'zh' ? '' : photo.caption || '';
+    return sourcePhotos.map((photo) => {
+      let localizedTitle = photo.title || coupleFallback;
+      let localizedCaption = photo.caption || '';
 
       if (language === 'en' || language === 'zh') {
-        const entry = PHOTO_I18N[language]?.[photo.id];
-        if (entry) {
-          localizedTitle = entry[0];
-          localizedCaption = entry[1];
+        const dbLoc = photo.i18n?.[language];
+        const fallbackEntry = PHOTO_I18N[language]?.[photo.id];
+        if (dbLoc && (typeof dbLoc.title === 'string' || typeof dbLoc.caption === 'string')) {
+          localizedTitle = dbLoc.title || localizedTitle;
+          localizedCaption = dbLoc.caption ?? '';
+        } else if (fallbackEntry) {
+          localizedTitle = fallbackEntry[0];
+          localizedCaption = fallbackEntry[1];
+        } else if (language === 'zh') {
+          localizedTitle = '婚纱纪念照';
+          localizedCaption = '';
         }
       }
 
-      const src = fullWeddingPhotoUrl(photo.src || photo.thumbnail);
+      const tuanMatch = /^\/photos\/tuan-(\d{4})\.(?:webp|jpe?g)$/i.exec(String(photo.src || ''));
+      const rawSrc = tuanMatch
+        ? photo.fullSrc || `/photos/studio/TUAN${tuanMatch[1]}.webp`
+        : photo.src || photo.fullSrc || photo.thumbnail;
+      const src = fullWeddingPhotoUrl(rawSrc);
       return {
         src,
-        image: { src, srcSet: albumPhotoSrcSet(src), alt: localizedTitle },
+        image: { src, srcSet: albumPhotoSrcSet(photo.src || src), alt: localizedTitle },
         title: localizedTitle,
         caption: localizedCaption,
         category: photo.category || 'grand-hall',
         position: photo.position || '50% 28%',
       };
     });
-  }, [language, bride.shortName, groom.shortName]);
+  }, [galleryPhotos, language, isGroomSide, bride.shortName, groom.shortName]);
 
   // Filter photos by active category
   const filteredPhotos = useMemo(() => {

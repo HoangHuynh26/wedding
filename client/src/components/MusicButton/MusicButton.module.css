@@ -7,6 +7,7 @@
   bottom: 20px;
   right: 20px;
   z-index: 999;
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -48,11 +49,28 @@
   align-items: center;
   justify-content: center;
   box-shadow: 0 6px 20px rgba(58, 48, 66, 0.14);
-  transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   cursor: pointer;
   position: relative;
   outline: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.scrollTopButton {
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 180ms ease-out, transform 180ms ease-out,
+    border-color 180ms ease-out, box-shadow 180ms ease-out;
+}
+
+.scrollTopButton[data-visible='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.musicButton {
+  pointer-events: auto;
+  transition: all 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (max-width: 420px) {
@@ -72,7 +90,14 @@
   }
 }
 
-.scrollTopButton:hover,
+@media (hover: hover) and (pointer: fine) {
+  .scrollTopButton:hover {
+    transform: scale(1.08) translateY(-2px);
+    border-color: rgba(78, 68, 88, 0.45);
+    box-shadow: 0 10px 24px rgba(58, 48, 66, 0.2);
+  }
+}
+
 .musicButton:hover {
   transform: scale(1.06) translateY(-1px);
   background: #ffffff;
@@ -80,7 +105,10 @@
   box-shadow: 0 10px 24px rgba(58, 48, 66, 0.2);
 }
 
-.scrollTopButton:active,
+.scrollTopButton:active {
+  transform: scale(0.92);
+}
+
 .musicButton:active {
   transform: scale(0.94);
 }

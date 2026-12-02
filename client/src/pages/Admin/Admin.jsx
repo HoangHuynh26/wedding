@@ -21,10 +21,12 @@ import {
   Save,
   RefreshCw,
   Smartphone,
+  Tablet,
   Monitor,
   Share2,
   Globe,
   Calendar,
+  Clock,
   Sparkles,
   Bell,
   Menu,
@@ -35,36 +37,39 @@ import {
   BookOpen,
   ChevronDown,
   UserPlus,
+  Eye,
+  PenLine,
+  Image as ImageIcon,
+  Upload,
 } from 'lucide-react';
-import { chineseNames } from '../../config/chineseInvitation';
+import {
+  chineseNames,
+  buildLocalizedInviterPresets,
+  localizeInviterName,
+} from '../../config/chineseInvitation';
 import weddingConfig from '../../config/weddingConfig';
 import {
+  DEFAULT_MEDIA_SLOTS,
+  buildDefaultRsvpSideOptions,
   useCmsStore,
   saveCmsSettings,
   resetCmsSettings,
+  getLegacyCmsSettings,
   recordCreatedInvitation,
   deleteCreatedInvitation,
   clearCreatedInvitations,
   deleteRsvpConfirmation,
   clearRsvpConfirmations,
+  importRsvpConfirmations,
+  retryRsvpDelivery,
+  syncCmsSettings,
   syncCmsFromServer,
+  syncInvitations,
+  syncRsvpConfirmations,
 } from '../../store/cmsStore';
 import { setSafeInvitationParams } from '../../utils/invitationCodec';
+import { renderWeddingQrCardDataUrl } from '../../utils/qrInvitationCard';
 import styles from './Admin.module.css';
-
-const BRIDE_INVITER_PRESETS = [
-  'Cô dâu Thu Hiền',
-  'Gia đình Nhà Gái',
-  'Ba Mẹ Cô dâu',
-  'Thu Hiền & Đình Huy',
-];
-
-const GROOM_INVITER_PRESETS = [
-  'Chú rể Đình Huy',
-  'Gia đình Nhà Trai',
-  'Ba Mẹ Chú rể',
-  'Đình Huy & Thu Hiền',
-];
 
 const LANGUAGE_OPTIONS = [
   {
@@ -99,6 +104,7 @@ const NAV_ITEMS = [
   { id: 'dashboard', label: 'Tổng quan', icon: Home },
   { id: 'bride', label: 'Thiệp Cô dâu', icon: Heart },
   { id: 'groom', label: 'Thiệp Chú rể', icon: UserCheck },
+  { id: 'images', label: 'Hình ảnh', icon: ImageIcon },
   { id: 'music', label: 'Nhạc nền', icon: Music },
   {
     id: 'guests',
@@ -116,6 +122,7 @@ const VALID_TAB_IDS = new Set([
   'dashboard',
   'bride',
   'groom',
+  'images',
   'music',
   'guests-bride',
   'guests-groom',
@@ -143,18 +150,21 @@ const SECTION_LABELS = {
 
 const DEVICE_VIEWPORTS = {
   mobile: { width: 390, height: 844, bezel: 12, chromeTop: 0, label: '390 × 844' },
+  tablet: { width: 820, height: 1180, bezel: 16, chromeTop: 0, label: '820 × 1180' },
   desktop: { width: 1440, height: 860, bezel: 8, chromeTop: 22, label: '1440 × 860' },
 };
 
 /**
- * True-proportion hardware viewport emulator (Mobile 390×844 / Desktop 1440×860)
+ * True-proportion hardware viewport emulator (Mobile 390×844 / Tablet 820×1180 / Desktop 1440×860)
  * Dynamically scales the native CSS viewport via ResizeObserver so media queries,
  * 100svh, and aspect-ratio artwork inside the iframe always render at 100% authentic proportions.
  */
 function ScaledDeviceFrame({ device = 'mobile', src, iframeKey, iframeRef, title, routeLabel = '/' }) {
   const stageRef = useRef(null);
   const spec = DEVICE_VIEWPORTS[device] || DEVICE_VIEWPORTS.mobile;
-  const [scale, setScale] = useState(device === 'mobile' ? 0.56 : 0.34);
+  const [scale, setScale] = useState(
+    device === 'mobile' ? 0.56 : device === 'tablet' ? 0.44 : 0.34
+  );
 
   useEffect(() => {
     const el = stageRef.current;
@@ -201,7 +211,11 @@ function ScaledDeviceFrame({ device = 'mobile', src, iframeKey, iframeRef, title
           </div>
           <div
             className={styles.emulatorScreenClip}
-            style={{ width: `${scaledW}px`, height: `${scaledH}px`, borderRadius: '0 0 7px 7px' }}
+            style={{
+              width: `${scaledW}px`,
+              height: `${scaledH}px`,
+              borderRadius: '0 0 7px 7px',
+            }}
           >
             <iframe
               ref={iframeRef}
@@ -215,6 +229,7 @@ function ScaledDeviceFrame({ device = 'mobile', src, iframeKey, iframeRef, title
                 transformOrigin: '0 0',
                 border: 'none',
                 display: 'block',
+                overflow: 'hidden',
               }}
             />
           </div>
@@ -223,30 +238,24 @@ function ScaledDeviceFrame({ device = 'mobile', src, iframeKey, iframeRef, title
     );
   }
 
-  const outerRadius = Math.max(18, Math.round(40 * scale) + 5);
-  const innerRadius = Math.max(14, Math.round(36 * scale));
-  const islandW = Math.max(38, Math.round(98 * scale));
-  const islandH = Math.max(8, Math.round(22 * scale));
+  const isTablet = device === 'tablet';
+  const bezelSide = Math.round(spec.bezel / 2);
+  const innerRadius = isTablet
+    ? Math.max(12, Math.round(24 * scale))
+    : Math.max(16, Math.round(34 * scale));
+  const outerRadius = innerRadius + bezelSide;
 
   return (
     <div ref={stageRef} className={styles.emulatorStage}>
       <div
-        className={styles.emulatorPhoneShell}
+        className={`${styles.emulatorPhoneShell} ${isTablet ? styles.emulatorTabletShell : ''}`}
         style={{
+          '--bezel-w': `${bezelSide}px`,
           width: `${scaledW + spec.bezel}px`,
           height: `${scaledH + spec.bezel}px`,
           borderRadius: `${outerRadius}px`,
         }}
       >
-        <div
-          className={styles.emulatorDynamicIsland}
-          style={{
-            width: `${islandW}px`,
-            height: `${islandH}px`,
-            top: `${Math.max(8, Math.round(14 * scale))}px`,
-          }}
-          aria-hidden="true"
-        />
         <div
           className={styles.emulatorScreenClip}
           style={{
@@ -267,6 +276,7 @@ function ScaledDeviceFrame({ device = 'mobile', src, iframeKey, iframeRef, title
               transformOrigin: '0 0',
               border: 'none',
               display: 'block',
+              overflow: 'hidden',
             }}
           />
         </div>
@@ -315,16 +325,39 @@ function CountdownDateTimeFields({ isoDate, isGroom, onChangeIso }) {
   const [dateInput, setDateInput] = useState(parsed.datePart);
   const [timeInput, setTimeInput] = useState(parsed.timePart);
   const datePickerRef = useRef(null);
+  const timePickerRef = useRef(null);
+  const dateFocusedRef = useRef(false);
+  const timeFocusedRef = useRef(false);
+
+  // Only sync external isoDate changes when the user is NOT actively typing in the field
+  useEffect(() => {
+    if (!dateFocusedRef.current) {
+      setDateInput(parsed.datePart);
+    }
+  }, [parsed.datePart]);
 
   useEffect(() => {
-    setDateInput(parsed.datePart);
-    setTimeInput(parsed.timePart);
-  }, [parsed.datePart, parsed.timePart]);
+    if (!timeFocusedRef.current) {
+      setTimeInput(parsed.timePart);
+    }
+  }, [parsed.timePart]);
 
-  const tryCommit = (nextDate, nextTime) => {
+  const tryCommitLive = (nextDate, nextTime) => {
+    const isCompleteDate = /^\d{4}-\d{2}-\d{2}$/.test(String(nextDate || '').trim());
+    const isCompleteTime = /^\d{2}[-:]\d{2}[-:]\d{2}$/.test(String(nextTime || '').trim());
+    if (!isCompleteDate || !isCompleteTime) return;
     const built = buildIsoFromDateAndTime(nextDate, nextTime);
     if (built) onChangeIso(built);
   };
+
+  const nativeTimeValue = useMemo(() => {
+    const m = String(timeInput || '').trim().match(/^(\d{1,2})[-:](\d{1,2})(?:[-:](\d{1,2}))?$/);
+    if (!m) return parsed.timePart.replace(/-/g, ':');
+    const hh = String(Math.min(23, Math.max(0, Number(m[1])))).padStart(2, '0');
+    const mm = String(Math.min(59, Math.max(0, Number(m[2])))).padStart(2, '0');
+    const ss = String(Math.min(59, Math.max(0, Number(m[3] ?? 0)))).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  }, [timeInput, parsed.timePart]);
 
   return (
     <div className={styles.fieldGrid2}>
@@ -336,14 +369,19 @@ function CountdownDateTimeFields({ isoDate, isGroom, onChangeIso }) {
             className={`${styles.textInput} ${styles.dateTextInputWithBtn}`}
             placeholder="2027-01-24"
             value={dateInput}
+            onFocus={() => {
+              dateFocusedRef.current = true;
+            }}
             onChange={(e) => {
               const v = e.target.value;
               setDateInput(v);
-              tryCommit(v, timeInput);
+              tryCommitLive(v, timeInput);
             }}
             onBlur={() => {
+              dateFocusedRef.current = false;
               const built = buildIsoFromDateAndTime(dateInput, timeInput);
               if (built) {
+                onChangeIso(built);
                 const norm = splitIsoToDateAndTime(built, fallbackDate, fallbackTime);
                 setDateInput(norm.datePart);
               } else {
@@ -376,7 +414,8 @@ function CountdownDateTimeFields({ isoDate, isGroom, onChangeIso }) {
               const v = e.target.value;
               if (v) {
                 setDateInput(v);
-                tryCommit(v, timeInput);
+                const built = buildIsoFromDateAndTime(v, timeInput);
+                if (built) onChangeIso(built);
               }
             }}
           />
@@ -385,26 +424,66 @@ function CountdownDateTimeFields({ isoDate, isGroom, onChangeIso }) {
 
       <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
         <label>Giờ - Phút - Giây (hh-mm-ss)</label>
-        <input
-          type="text"
-          className={styles.textInput}
-          placeholder="17-30-00"
-          value={timeInput}
-          onChange={(e) => {
-            const v = e.target.value;
-            setTimeInput(v);
-            tryCommit(dateInput, v);
-          }}
-          onBlur={() => {
-            const built = buildIsoFromDateAndTime(dateInput, timeInput);
-            if (built) {
-              const norm = splitIsoToDateAndTime(built, fallbackDate, fallbackTime);
-              setTimeInput(norm.timePart);
-            } else {
-              setTimeInput(parsed.timePart);
-            }
-          }}
-        />
+        <div className={styles.dateInputWrap}>
+          <input
+            type="text"
+            className={`${styles.textInput} ${styles.dateTextInputWithBtn}`}
+            placeholder="11-30-00"
+            value={timeInput}
+            onFocus={() => {
+              timeFocusedRef.current = true;
+            }}
+            onChange={(e) => {
+              const v = e.target.value;
+              setTimeInput(v);
+              tryCommitLive(dateInput, v);
+            }}
+            onBlur={() => {
+              timeFocusedRef.current = false;
+              const built = buildIsoFromDateAndTime(dateInput, timeInput);
+              if (built) {
+                onChangeIso(built);
+                const norm = splitIsoToDateAndTime(built, fallbackDate, fallbackTime);
+                setTimeInput(norm.timePart);
+              } else {
+                setTimeInput(parsed.timePart);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className={styles.calendarIconBtn}
+            title="Chọn giờ trên đồng hồ"
+            onClick={() => {
+              if (timePickerRef.current?.showPicker) {
+                timePickerRef.current.showPicker();
+              } else {
+                timePickerRef.current?.focus();
+              }
+            }}
+          >
+            <Clock size={14} />
+          </button>
+          <input
+            ref={timePickerRef}
+            type="time"
+            step="1"
+            className={styles.hiddenNativeDate}
+            tabIndex={-1}
+            aria-hidden="true"
+            value={nativeTimeValue}
+            onChange={(e) => {
+              const raw = e.target.value;
+              if (raw) {
+                const parts = raw.split(':');
+                const formatted = `${parts[0] || '00'}-${parts[1] || '00'}-${parts[2] || '00'}`;
+                setTimeInput(formatted);
+                const built = buildIsoFromDateAndTime(dateInput, formatted);
+                if (built) onChangeIso(built);
+              }
+            }}
+          />
+        </div>
       </div>
     </div>
   );
@@ -423,8 +502,9 @@ function resolveInitialTab(pathname = '', search = '') {
 
 function downloadCsv(filename, headers, rows) {
   const escapeCsv = (val) => {
-    const s = String(val ?? '').replace(/"/g, '""');
-    return `"${s}"`;
+    const text = String(val ?? '');
+    const literal = typeof val === 'string' && /^[\s\uFEFF]*[=+@\-]/.test(text) ? `'${text}` : text;
+    return `"${literal.replace(/"/g, '""')}"`;
   };
   const csvContent =
     '\uFEFF' +
@@ -438,10 +518,247 @@ function downloadCsv(filename, headers, rows) {
   URL.revokeObjectURL(url);
 }
 
+function isMutualRsvpRecord(item) {
+  if (!item) return false;
+  if (item.makeStatus === 'skipped') return true;
+  const raw = String(item.side || '').trim().toLowerCase();
+  if (!raw) return false;
+  const ascii = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  return (
+    ascii.includes('ban chung') ||
+    ascii.includes('khach chung') ||
+    ascii.includes('ca hai') ||
+    ascii.includes('ca 2') ||
+    /\b(mutual|both)\b/i.test(raw) ||
+    /共同好友|双方/.test(raw)
+  );
+}
+
+function resolveRsvpGuestGroup(item) {
+  if (!item) return 'bride';
+  if (isMutualRsvpRecord(item)) return 'mutual';
+
+  const raw = String(item.side || '').trim().toLowerCase();
+  const ascii = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+
+  const mentionsGroom =
+    ascii.includes('nha trai') ||
+    ascii.includes('chu re') ||
+    /\bgroom\b/i.test(raw) ||
+    /新郎|男方/.test(raw);
+  const mentionsBride =
+    ascii.includes('nha gai') ||
+    ascii.includes('co dau') ||
+    /\bbride\b/i.test(raw) ||
+    /新娘|女方/.test(raw);
+
+  if (mentionsGroom && !mentionsBride) return 'groom';
+  if (mentionsBride && !mentionsGroom) return 'bride';
+
+  return item.invitationType === 'groom' ? 'groom' : 'bride';
+}
+
+function rsvpDeliveryLabel(status, side = '') {
+  if (status === 'sent') return 'Đã gửi Make';
+  if (status === 'skipped' || isMutualRsvpRecord({ side })) return 'Bạn chung';
+  if (status === 'pending') return 'Chờ gửi Make';
+  return 'Dữ liệu đã nhập';
+}
+
+function extractGivenName(nameStr = '', fallback = '') {
+  const tokens = String(nameStr || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return tokens.length > 0 ? tokens[tokens.length - 1] : fallback;
+}
+
+function extractAsciiInitial(nameStr = '', fallback = 'H') {
+  const given = extractGivenName(nameStr, fallback);
+  const folded = String(given || fallback)
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/đ/gi, 'D')
+    .trim();
+  const firstLetter = folded.match(/[A-Za-z]/)?.[0];
+  return (firstLetter || fallback || 'H').toUpperCase();
+}
+
+function hasSettingsChanges(draft, base) {
+  return draft !== base && JSON.stringify({ ...draft, updatedAt: null }) !== JSON.stringify({ ...base, updatedAt: null });
+}
+
+function compressImageFileToDataUrl(file, maxDim = 1500, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      reject(new Error('Vui lòng chọn tệp hình ảnh hợp lệ.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+    reader.onload = () => {
+      const rawDataUrl = String(reader.result || '');
+      if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
+        resolve(rawDataUrl);
+        return;
+      }
+      const img = new window.Image();
+      img.onerror = () => resolve(rawDataUrl);
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth || img.width;
+          const h = img.naturalHeight || img.height;
+          const scale = Math.min(1, maxDim / Math.max(w, h, 1));
+          const cw = Math.max(1, Math.round(w * scale));
+          const ch = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, cw, ch);
+          const webp = canvas.toDataURL('image/webp', quality);
+          resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', quality));
+        } catch {
+          resolve(rawDataUrl);
+        }
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+const PAGE_SIZE_OPTIONS = [30, 50, 70, 100];
+
+function buildPaginationTokens(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const tokens = [1];
+  const left = Math.max(2, currentPage - 1);
+  const right = Math.min(totalPages - 1, currentPage + 1);
+
+  if (left > 2) tokens.push('ellipsis-left');
+  for (let p = left; p <= right; p += 1) {
+    tokens.push(p);
+  }
+  if (right < totalPages - 1) tokens.push('ellipsis-right');
+  tokens.push(totalPages);
+  return tokens;
+}
+
+function PaginationBar({
+  totalItems,
+  currentPage,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+  unitLabel = 'mục',
+}) {
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIdx = totalItems === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const endIdx = Math.min(safePage * pageSize, totalItems);
+  const tokens = buildPaginationTokens(safePage, totalPages);
+
+  return (
+    <div className={styles.paginationFooter}>
+      <div className={styles.paginationMetaLeft}>
+        <span className={styles.paginationRangeText}>
+          Hiển thị <strong>{startIdx}–{endIdx}</strong> / <strong>{totalItems}</strong> {unitLabel}
+        </span>
+
+        <div className={styles.pageSizeGroup}>
+          <span className={styles.pageSizeLabel}>Mỗi trang:</span>
+          <div className={styles.pageSizePills} role="group" aria-label="Số lượng hiển thị mỗi trang">
+            {PAGE_SIZE_OPTIONS.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                className={`${styles.pageSizePill} ${
+                  pageSize === opt ? styles.pageSizePillActive : ''
+                }`}
+                onClick={() => {
+                  if (opt !== pageSize) {
+                    onPageSizeChange(opt);
+                  }
+                }}
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className={styles.pageBtns}>
+        {totalPages > 3 && (
+          <button
+            type="button"
+            title="Trang đầu"
+            disabled={safePage <= 1}
+            onClick={() => onPageChange(1)}
+          >
+            «
+          </button>
+        )}
+        <button
+          type="button"
+          title="Trang trước"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+        >
+          ‹
+        </button>
+        {tokens.map((tok) =>
+          typeof tok === 'string' ? (
+            <span key={tok} className={styles.pageEllipsis}>
+              …
+            </span>
+          ) : (
+            <button
+              key={tok}
+              type="button"
+              className={tok === safePage ? styles.pageBtnActive : ''}
+              onClick={() => onPageChange(tok)}
+            >
+              {tok}
+            </button>
+          )
+        )}
+        <button
+          type="button"
+          title="Trang tiếp"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
+        >
+          ›
+        </button>
+        {totalPages > 3 && (
+          <button
+            type="button"
+            title="Trang cuối"
+            disabled={safePage >= totalPages}
+            onClick={() => onPageChange(totalPages)}
+          >
+            »
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Admin() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { settings, invitations, rsvps } = useCmsStore();
+  const { settings, settingsRevision, invitations, rsvps, hydratedFromServer } = useCmsStore();
   const playlist = weddingConfig.playlist || [];
 
   const [activeTab, setActiveTab] = useState(() =>
@@ -451,19 +768,40 @@ export default function Admin() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Editable draft copy of CMS settings
-  const [draft, setDraft] = useState(() => settings);
+  const [editor, setEditor] = useState(() => ({ draft: settings, base: settings, revision: settingsRevision }));
+  const { draft } = editor;
+  const setDraft = useCallback((update) => {
+    setEditor((current) => ({ ...current, draft: update(current.draft) }));
+  }, []);
+  const [legacySettings] = useState(getLegacyCmsSettings);
+  const [legacySettingsLoaded, setLegacySettingsLoaded] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [rsvpAction, setRsvpAction] = useState(false);
+  const savingSettingsRef = useRef(false);
   useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
+    setEditor((current) => {
+      if (!hasSettingsChanges(current.draft, current.base)) {
+        return { draft: settings, base: settings, revision: settingsRevision };
+      }
+      if (current.revision === null && settingsRevision !== null) {
+        return { ...current, base: settings, revision: settingsRevision };
+      }
+      return current;
+    });
+  }, [settings, settingsRevision]);
 
-  const isDirty = useMemo(() => {
-    try {
-      return JSON.stringify({ ...draft, updatedAt: null }) !== JSON.stringify({ ...settings, updatedAt: null });
-    } catch {
-      return false;
-    }
-  }, [draft, settings]);
+  const isDirty = useMemo(() => hasSettingsChanges(draft, editor.base), [draft, editor.base]);
+  const hasUnsyncedInvitations = useMemo(
+    () => invitations.some((item) => item?.syncedToDb === false),
+    [invitations]
+  );
+  const syncStatusState =
+    savingSettings || syncing
+      ? 'syncing'
+      : hydratedFromServer && !isDirty && !hasUnsyncedInvitations
+        ? 'synced'
+        : 'unsynced';
 
   // Sync URL route (/admin/co-dau, /admin/chu-re) if navigated externally
   useEffect(() => {
@@ -493,6 +831,55 @@ export default function Admin() {
     showToast._t = window.setTimeout(() => setToastMessage(''), 3000);
   }, []);
 
+  useEffect(() => {
+    void syncCmsFromServer(true).catch(() => {});
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncCmsFromServer().catch(() => {});
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'guests-bride' || activeTab === 'guests-groom') {
+      void syncInvitations().catch(() => {});
+    } else if (activeTab === 'rsvp') {
+      void syncRsvpConfirmations().catch(() => {});
+    } else if (activeTab === 'dashboard') {
+      void syncCmsFromServer().catch(() => {});
+    }
+  }, [activeTab]);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      await syncCmsFromServer(true);
+      showToast(isDirty ? 'Đã tải dữ liệu mới nhất. Bản nháp vẫn còn.' : '✓ Đã đồng bộ dữ liệu mới nhất!');
+    } catch {
+      showToast('Chưa đồng bộ được toàn bộ dữ liệu. Vui lòng thử lại.');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleRsvpAction = async (action, success) => {
+    setRsvpAction(true);
+    try {
+      const result = await action();
+      showToast(typeof success === 'function' ? success(result) : success);
+    } catch {
+      showToast('Thao tác với dữ liệu xác nhận chưa hoàn tất. Vui lòng thử lại.');
+    } finally {
+      setRsvpAction(false);
+    }
+  };
+
   // ── Shared Dashboard & Split-Studio Preview State ──
   const [sharedEditLang, setSharedEditLang] = useState('vi');
   const [previewSide, setPreviewSide] = useState('bride');
@@ -503,8 +890,24 @@ export default function Admin() {
   const [sidePreviewLang, setSidePreviewLang] = useState('vi');
   const [sidePreviewDevice, setSidePreviewDevice] = useState('mobile');
   const [sideEnvelopeSealed, setSideEnvelopeSealed] = useState(false);
+  const [studioMobileMode, setStudioMobileMode] = useState('edit');
   const [activeSection, setActiveSection] = useState('hero');
   const [dashActiveSection, setDashActiveSection] = useState('invitation');
+
+  // Lock background scroll & support Escape key when mobile/tablet drawer is open
+  useEffect(() => {
+    if (!sidebarOpen || typeof document === 'undefined') return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sidebarOpen]);
 
   const editorPaneRef = useRef(null);
   const sideIframeRef = useRef(null);
@@ -518,9 +921,13 @@ export default function Admin() {
     if (activeTab === 'bride' || activeTab === 'groom') {
       setActiveSection('hero');
       setSideEnvelopeSealed(false);
+      setStudioMobileMode('edit');
       lastScrollSyncRef.current = { sectionId: 'hero', progress: 0 };
       if (editorPaneRef.current) {
         editorPaneRef.current.scrollTop = 0;
+      }
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
       }
     }
   }, [activeTab]);
@@ -571,6 +978,12 @@ export default function Admin() {
               progress: lastScrollSyncRef.current.progress || 0,
             });
           }
+        } else if (activeTab === 'dashboard') {
+          postToIframe(dashIframeRef.current, {
+            type: 'WEDDING_CMS_SYNC_SCROLL',
+            sectionId: dashActiveSection || 'invitation',
+            progress: 0,
+          });
         }
       }
     };
@@ -615,7 +1028,13 @@ export default function Admin() {
     }
 
     const sectionId = matchedCard.getAttribute('data-preview-section') || 'hero';
-    const clampedProgress = Math.max(0, Math.min(1, progress));
+    const rawClamped = Math.max(0, Math.min(1, progress));
+    const clampedProgress =
+      sectionId === 'invitation'
+        ? rawClamped < 0.28
+          ? 0
+          : (rawClamped - 0.28) / 0.72
+        : rawClamped;
 
     setActiveSection((prev) => (prev === sectionId ? prev : sectionId));
     if (sideEnvelopeSealed) {
@@ -645,7 +1064,11 @@ export default function Admin() {
         const cardRect = card.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
         const relY = targetRect.top - cardRect.top;
-        progress = relY < 85 ? 0 : Math.max(0, Math.min(0.95, relY / Math.max(1, cardRect.height)));
+        const holdThreshold = sectionId === 'invitation' ? 190 : 95;
+        progress =
+          relY < holdThreshold
+            ? 0
+            : Math.max(0, Math.min(0.95, (relY - holdThreshold) / Math.max(1, cardRect.height - holdThreshold)));
       }
 
       setActiveSection(sectionId);
@@ -660,11 +1083,72 @@ export default function Admin() {
     [postToIframe, sideEnvelopeSealed]
   );
 
+  // Track window scroll on Mobile (< 768px) in Studio Edit Mode so activeSection stays synced
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      (activeTab !== 'bride' && activeTab !== 'groom') ||
+      studioMobileMode !== 'edit'
+    ) {
+      return undefined;
+    }
+    const onMobileScroll = () => {
+      if (window.innerWidth >= 768) return;
+      if (performance.now() < jumpLockUntilRef.current) return;
+      const pane = editorPaneRef.current;
+      if (!pane) return;
+      const cards = Array.from(pane.querySelectorAll('[data-preview-section]'));
+      if (!cards.length) return;
+      const probe = window.innerHeight * 0.34;
+      let matched = cards[0];
+      let progress = 0;
+      for (const card of cards) {
+        const rect = card.getBoundingClientRect();
+        if (rect.top <= probe && rect.bottom >= probe) {
+          matched = card;
+          progress = Math.max(0, Math.min(1, (probe - rect.top) / Math.max(1, rect.height)));
+          break;
+        }
+        if (rect.top < probe) {
+          matched = card;
+          progress = 1;
+        }
+      }
+      const sectionId = matched.getAttribute('data-preview-section') || 'hero';
+      setActiveSection((prev) => (prev === sectionId ? prev : sectionId));
+      lastScrollSyncRef.current = { sectionId, progress };
+    };
+    window.addEventListener('scroll', onMobileScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onMobileScroll);
+  }, [activeTab, studioMobileMode]);
+
+  const switchMobileStudioMode = (mode) => {
+    setStudioMobileMode(mode);
+    if (mode === 'preview') {
+      window.requestAnimationFrame(() => {
+        postToIframe(sideIframeRef.current, {
+          type: 'WEDDING_CMS_PREVIEW_DRAFT',
+          settings: draft,
+        });
+        if (!sideEnvelopeSealed) {
+          postToIframe(sideIframeRef.current, {
+            type: 'WEDDING_CMS_SYNC_SCROLL',
+            sectionId: lastScrollSyncRef.current.sectionId || activeSection || 'hero',
+            progress: lastScrollSyncRef.current.progress || 0,
+          });
+        }
+      });
+    }
+  };
+
   const jumpToStudioSection = (sectionId) => {
     const pane = editorPaneRef.current;
     jumpLockUntilRef.current = performance.now() + 480;
     setActiveSection(sectionId);
     setSideEnvelopeSealed(false);
+    if (studioMobileMode !== 'edit') {
+      setStudioMobileMode('edit');
+    }
     lastScrollSyncRef.current = { sectionId, progress: 0 };
     postToIframe(sideIframeRef.current, {
       type: 'WEDDING_CMS_SYNC_SCROLL',
@@ -675,6 +1159,15 @@ export default function Admin() {
     if (!pane) return;
     const card = pane.querySelector(`[data-preview-section="${sectionId}"]`);
     if (card) {
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        const cardRect = card.getBoundingClientRect();
+        const targetWinY =
+          sectionId === 'hero'
+            ? 0
+            : Math.max(0, cardRect.top + (window.scrollY || 0) - 148);
+        window.scrollTo({ top: targetWinY, behavior: 'smooth' });
+        return;
+      }
       const paneRect = pane.getBoundingClientRect();
       const cardRect = card.getBoundingClientRect();
       const jumpBar = pane.querySelector('[data-jump-bar="1"]');
@@ -732,11 +1225,12 @@ export default function Admin() {
         }
       }
       const sectionId = matched.getAttribute('data-preview-section') || 'invitation';
+      const syncedProgress = sectionId === 'invitation' ? 0 : progress;
       setDashActiveSection((prev) => (prev === sectionId ? prev : sectionId));
       postToIframe(dashIframeRef.current, {
         type: 'WEDDING_CMS_SYNC_SCROLL',
         sectionId,
-        progress,
+        progress: syncedProgress,
       });
     };
     window.addEventListener('scroll', onWinScroll, { passive: true });
@@ -778,6 +1272,16 @@ export default function Admin() {
     };
   }, []);
 
+  // Pause Admin preview audio automatically when navigating away from Music / Guest tabs
+  useEffect(() => {
+    if (activeTab !== 'music' && activeTab !== 'guests-bride' && activeTab !== 'guests-groom') {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+      setPreviewSongId(null);
+    }
+  }, [activeTab]);
+
   const handleTogglePreview = (e, song) => {
     if (e) e.stopPropagation();
     if (!song) return;
@@ -786,10 +1290,13 @@ export default function Admin() {
       setPreviewSongId(null);
       return;
     }
-    if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
+    let audio = previewAudioRef.current;
+    if (!audio) {
+      audio = new Audio();
+      previewAudioRef.current = audio;
+    } else {
+      audio.pause();
     }
-    const audio = new Audio(song.src);
     audio.onended = () => setPreviewSongId(null);
     audio.onerror = () => {
       if (song.fallbackSrc && audio.src !== song.fallbackSrc) {
@@ -800,11 +1307,9 @@ export default function Admin() {
         showToast('Không thể phát bản nghe thử này.');
       }
     };
-    audio
-      .play()
-      .then(() => setPreviewSongId(song.id))
-      .catch(() => setPreviewSongId(null));
-    previewAudioRef.current = audio;
+    audio.src = song.src;
+    setPreviewSongId(song.id);
+    audio.play().catch(() => setPreviewSongId(null));
   };
 
   // ── Music Filter & Sort Logic (All 285 tracks) ──
@@ -896,6 +1401,31 @@ export default function Admin() {
     return list;
   }, [playlist, musicCategory, musicSearch, musicSort, matchSongCategory]);
 
+  // ── Music Pagination (30 / 50 / 70 / 100 per page for both Music Tab & Guest Music Picker) ──
+  const [musicPage, setMusicPage] = useState(1);
+  const [musicPageSize, setMusicPageSize] = useState(30);
+  const [guestMusicPage, setGuestMusicPage] = useState(1);
+  const [guestMusicPageSize, setGuestMusicPageSize] = useState(30);
+
+  useEffect(() => {
+    setMusicPage(1);
+    setGuestMusicPage(1);
+  }, [musicCategory, musicSearch, musicSort]);
+
+  const totalMusicPages = Math.max(1, Math.ceil(filteredPlaylist.length / musicPageSize));
+  const safeMusicPage = Math.min(musicPage, totalMusicPages);
+  const pagedMusicList = useMemo(() => {
+    const start = (safeMusicPage - 1) * musicPageSize;
+    return filteredPlaylist.slice(start, start + musicPageSize);
+  }, [filteredPlaylist, safeMusicPage, musicPageSize]);
+
+  const totalGuestMusicPages = Math.max(1, Math.ceil(filteredPlaylist.length / guestMusicPageSize));
+  const safeGuestMusicPage = Math.min(guestMusicPage, totalGuestMusicPages);
+  const pagedGuestMusicList = useMemo(() => {
+    const start = (safeGuestMusicPage - 1) * guestMusicPageSize;
+    return filteredPlaylist.slice(start, start + guestMusicPageSize);
+  }, [filteredPlaylist, safeGuestMusicPage, guestMusicPageSize]);
+
   const globalDefaultSong = useMemo(() => {
     const id = settings?.music?.defaultSongId || weddingConfig.music?.id || 'young-and-beautiful';
     return playlist.find((s) => s.id === id) || playlist[0];
@@ -912,39 +1442,56 @@ export default function Admin() {
   }, [playlist, settings?.music?.groomDefaultSongId]);
 
   const handleSetDefaultMusic = async (songId, scope = 'all') => {
-    const currentMusic = settings?.music || {};
-    let nextMusic;
-    if (scope === 'bride') {
-      nextMusic = { ...currentMusic, brideDefaultSongId: songId };
-    } else if (scope === 'groom') {
-      nextMusic = { ...currentMusic, groomDefaultSongId: songId };
-    } else {
-      nextMusic = {
-        defaultSongId: songId,
-        brideDefaultSongId: '',
-        groomDefaultSongId: '',
-      };
-    }
-    await saveCmsSettings({ ...settings, music: nextMusic });
     const found = playlist.find((s) => s.id === songId);
+    if (found && previewSongId !== found.id) {
+      handleTogglePreview(null, found);
+    }
     const scopeLabel =
       scope === 'bride'
         ? 'Thiệp Cô dâu'
         : scope === 'groom'
           ? 'Thiệp Chú rể'
           : 'Mặc định cả 2 thiệp';
-    showToast(`✓ Đã đặt "${found?.title || songId}" làm nhạc nền (${scopeLabel})!`);
-    setPreviewKey((k) => k + 1);
+    await persistCms(async () => {
+      const confirmed = await syncCmsSettings(true);
+      const currentMusic = confirmed.settings.music;
+      const nextMusic = scope === 'bride'
+        ? { ...currentMusic, brideDefaultSongId: songId }
+        : scope === 'groom'
+          ? { ...currentMusic, groomDefaultSongId: songId }
+          : { defaultSongId: songId, brideDefaultSongId: '', groomDefaultSongId: '' };
+      const saved = await saveCmsSettings({ ...confirmed.settings, music: nextMusic }, confirmed.revision);
+      setEditor((current) => {
+        const hasDraft = hasSettingsChanges(current.draft, current.base);
+        if (hasDraft && current.revision !== confirmed.revision) return current;
+        const draft = hasDraft ? { ...current.draft, music: saved.settings.music } : saved.settings;
+        return { draft, base: saved.settings, revision: saved.revision };
+      });
+      setPreviewKey((k) => k + 1);
+    }, `✓ Đã đặt "${found?.title || songId}" làm nhạc nền (${scopeLabel})!`);
   };
 
-  // ── Guest Link Builder State (Separated Clearly Between Bride & Groom) ──
+  // ── Guest Link Builder State (Separated Clearly Between Bride & Groom, synced with DB names & selected language) ──
   const isGuestTab = activeTab === 'guests-bride' || activeTab === 'guests-groom';
   const guestCardSide = activeTab === 'guests-groom' ? 'groom' : 'bride';
-  const activePresets = guestCardSide === 'groom' ? GROOM_INVITER_PRESETS : BRIDE_INVITER_PRESETS;
-  const [inviterBySide, setInviterBySide] = useState({
-    bride: BRIDE_INVITER_PRESETS[0],
-    groom: GROOM_INVITER_PRESETS[0],
-  });
+  const brideShortLive = settings?.bride?.shortName || 'Thu Hiền';
+  const groomShortLive = settings?.groom?.shortName || 'Đình Huy';
+
+  // Live sidebar crest & monogram derived dynamically from Bride & Groom names
+  const brideBrandSource =
+    draft?.bride?.shortName?.trim() ||
+    draft?.bride?.fullName?.trim() ||
+    brideShortLive;
+  const groomBrandSource =
+    draft?.groom?.shortName?.trim() ||
+    draft?.groom?.fullName?.trim() ||
+    groomShortLive;
+  const brideGivenName = extractGivenName(brideBrandSource, 'Hiền');
+  const groomGivenName = extractGivenName(groomBrandSource, 'Huy');
+  const brideInitial = extractAsciiInitial(brideBrandSource, 'H');
+  const groomInitial = extractAsciiInitial(groomBrandSource, 'H');
+  const dynamicCoupleMonogram = `${brideInitial}${groomInitial}`;
+  const [presetIdxBySide, setPresetIdxBySide] = useState({ bride: 0, groom: 0 });
   const [customInviterBySide, setCustomInviterBySide] = useState({ bride: '', groom: '' });
   const [isCustomBySide, setIsCustomBySide] = useState({ bride: false, groom: false });
   const [guestNameBySide, setGuestNameBySide] = useState({ bride: '', groom: '' });
@@ -956,11 +1503,17 @@ export default function Admin() {
   const guestInputRef = useRef(null);
   const qrRef = useRef(null);
 
-  const inviter = inviterBySide[guestCardSide];
+  const activePresetIdx = presetIdxBySide[guestCardSide] ?? 0;
   const customInviter = customInviterBySide[guestCardSide];
   const isCustomInviter = isCustomBySide[guestCardSide];
   const guestName = guestNameBySide[guestCardSide];
   const selectedLang = selectedLangBySide[guestCardSide];
+
+  const activePresets = useMemo(
+    () => buildLocalizedInviterPresets(guestCardSide, selectedLang, settings),
+    [guestCardSide, selectedLang, settings]
+  );
+  const inviter = activePresets[activePresetIdx] || activePresets[0];
 
   const defaultSongIdForGuestSide =
     (guestCardSide === 'groom'
@@ -971,8 +1524,8 @@ export default function Admin() {
 
   const selectedSongId = selectedSongBySide[guestCardSide] || defaultSongIdForGuestSide;
 
-  const setInviter = (val) =>
-    setInviterBySide((prev) => ({ ...prev, [guestCardSide]: val }));
+  const setPresetIdx = (idx) =>
+    setPresetIdxBySide((prev) => ({ ...prev, [guestCardSide]: idx }));
   const setCustomInviter = (val) =>
     setCustomInviterBySide((prev) => ({ ...prev, [guestCardSide]: val }));
   const setIsCustomInviter = (val) =>
@@ -988,7 +1541,7 @@ export default function Admin() {
     setSelectedSongBySide((prev) => ({ ...prev, [guestCardSide]: val }));
 
   const activeInviter = isCustomInviter
-    ? customInviter.trim() || (guestCardSide === 'groom' ? 'Gia đình Nhà Trai' : 'Gia đình Nhà Gái')
+    ? localizeInviterName(customInviter.trim() || activePresets[1], selectedLang, settings)
     : inviter;
   const activeSong =
     playlist.find((s) => s.id === selectedSongId) || globalDefaultSong || playlist[0];
@@ -1038,25 +1591,58 @@ export default function Admin() {
     });
   };
 
+  const buildCurrentGuestPayload = () => ({
+    side: guestCardSide,
+    guestName: guestName.trim(),
+    inviter: activeInviter,
+    lang: selectedLang,
+    langLabel: activeLangObj.name,
+    langFlag: activeLangObj.flag,
+    songId: activeSong.id,
+    songTitle: activeSong.title,
+    songArtist: activeSong.artist,
+    url: generatedUrl,
+  });
+
   const handleCreateAndCopyLink = async () => {
     if (!generatedUrl || !guestName.trim()) return;
+    let copied = false;
     try {
       await navigator.clipboard.writeText(generatedUrl);
-      await recordCreatedInvitation({
-        side: guestCardSide,
-        guestName: guestName.trim(),
-        inviter: activeInviter,
-        lang: selectedLang,
-        langLabel: activeLangObj.name,
-        langFlag: activeLangObj.flag,
-        songId: activeSong.id,
-        songTitle: activeSong.title,
-        songArtist: activeSong.artist,
-        url: generatedUrl,
-      });
-      showToast(`✓ Đã tạo thiệp mới & sao chép link cho "${guestName.trim()}"!`);
+      copied = true;
     } catch {
-      showToast('Không thể tự động sao chép. Vui lòng chọn và sao chép link thủ công.');
+      copied = false;
+    }
+    const created = await recordCreatedInvitation(buildCurrentGuestPayload());
+    if (created.syncedToDb) {
+      showToast(
+        copied
+          ? `Đã tạo thiệp & sao chép link cho "${guestName.trim()}"!`
+          : `Đã tạo thiệp cho "${guestName.trim()}" — vui lòng sao chép link thủ công.`
+      );
+    } else {
+      showToast(
+        copied
+          ? `Đã sao chép link, nhưng chưa đồng bộ được — vui lòng bấm Đồng bộ!`
+          : `Chưa lưu được thiệp — vui lòng kiểm tra kết nối và bấm Đồng bộ.`
+      );
+    }
+  };
+
+  const handlePreviewNewGuestCard = async (e) => {
+    e.preventDefault();
+    if (!generatedUrl || !guestName.trim()) return;
+    const previewWin = window.open('about:blank', '_blank');
+    if (!invitations.some((x) => x.url === generatedUrl && x.syncedToDb !== false)) {
+      const created = await recordCreatedInvitation(buildCurrentGuestPayload());
+      if (created.syncedToDb) {
+        showToast(`Đã tạo thiệp của "${guestName.trim()}" & mở xem thử!`);
+      }
+    }
+    if (previewWin) {
+      previewWin.location.href = generatedUrl;
+    } else {
+      window.open(generatedUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -1077,98 +1663,231 @@ export default function Admin() {
       ? `${cleanGuest}：`
       : `${cleanGuest}，您好：`;
     const isGroom = guestCardSide === 'groom';
+    const bVi = settings?.bride || {};
+    const gVi = settings?.groom || {};
+    const bEn = bVi.i18n?.en || {};
+    const gEn = gVi.i18n?.en || {};
+    const bZh = bVi.i18n?.zh || {};
+    const gZh = gVi.i18n?.zh || {};
     let msg = '';
 
     if (isGroom) {
       if (selectedLang === 'en') {
-        msg = `Dear ${enGuest},\n\nOur family warmly invites you to the evening banquet celebrating the wedding of Dinh Huy and Thu Hien at White Palace (588 Pham Van Dong, Hiep Binh Chanh Ward, Thu Duc City, Ho Chi Minh City) on Sunday, January 24, 2027. Guest welcome is at 17:30 PM and dinner begins at 19:30 PM.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${generatedUrl}\n\nYour presence would be a great honor and joy for our family.`;
+        msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of ${gEn.shortName || 'Dinh Huy'} and ${bEn.shortName || 'Thu Hien'} at ${gEn.venueHall || 'White Palace'} (${gEn.address || gVi.address || ''}) — ${gVi.dateShort || '24.01.2027'}.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${generatedUrl}\n\nYour presence would be a great honor and joy for our family.`;
       } else if (selectedLang === 'zh') {
-        msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临 White Palace 宴会厅（胡志明市守德市协平政坊范文同街 588 号）参加${chineseNames.groom.shortName}与${chineseNames.bride.shortName}的新婚晚宴（2027年01月24日 星期日 17:30 PM 迎宾接待 · 19:30 PM 晚宴开席）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${generatedUrl}\n\n您的莅临是我们全家的荣幸，也将为我们带来无比的喜悦！`;
+        msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临 ${gZh.venueHall || 'White Palace'}（${gZh.address || ''}）参加${gZh.shortName || chineseNames.groom.shortName}与${bZh.shortName || chineseNames.bride.shortName}的${gZh.ceremonyTitle || '新婚晚宴'}（${gVi.dateShort || '2027.01.24'}）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${generatedUrl}\n\n您的莅临是我们全家的荣幸，也将为我们带来无比的喜悦！`;
       } else {
-        msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc tối mừng Lễ Thành Hôn của Đình Huy & Thu Hiền tại Nhà Hàng White Palace — 588 Phạm Văn Đồng, Phường Hiệp Bình Chánh, TP. Thủ Đức, TP. Hồ Chí Minh (17:30 PM đón khách, 19:30 PM khai tiệc tối — Chủ Nhật, ngày 24/01/2027)!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${generatedUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
+        msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng ${gVi.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShortLive} & ${brideShortLive} tại ${gVi.venueHall || 'Nhà Hàng White Palace'} — ${gVi.address || ''} (${gVi.dateShort || '24.01.2027'})!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${generatedUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
       }
     } else if (selectedLang === 'en') {
-      msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of Thu Hien and Dinh Huy at the bride's family home on Sunday, January 17, 2027. Guest welcome is at 10:30 AM, the bride's wedding ceremony is at 11:20 AM, and the wedding lunch is at 11:45 AM.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${generatedUrl}\n\nYour presence would be a great honor and joy for our family.`;
+      msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of ${bEn.shortName || 'Thu Hien'} and ${gEn.shortName || 'Dinh Huy'} at ${bEn.venueHall || "the Bride's family residence"} (${bEn.address || bVi.address || ''}) — ${bVi.dateShort || '17.01.2027'}.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${generatedUrl}\n\nYour presence would be a great honor and joy for our family.`;
     } else if (selectedLang === 'zh') {
-      msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临参加${chineseNames.bride.shortName}与${chineseNames.groom.shortName}的女方婚礼仪式暨喜宴（2027年01月17日 星期日 上午 10:30 喜迎宾客 · 上午 11:20 女方婚礼仪式 · 上午 11:45 喜宴开席）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${generatedUrl}\n\n衷心期待您的光临，与我们全家共享这份珍贵的幸福时刻！`;
+      msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临参加${bZh.shortName || chineseNames.bride.shortName}与${gZh.shortName || chineseNames.groom.shortName}的${bZh.ceremonyTitle || '女方婚礼仪式暨喜宴'}（${bVi.dateShort || '2027.01.17'}）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${generatedUrl}\n\n衷心期待您的光临，与我们全家共享这份珍贵的幸福时刻！`;
     } else {
-      msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng Lễ Vu Quy của Thu Hiền & Đình Huy (Chủ Nhật, ngày 17/01/2027)!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${generatedUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
+      msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng ${bVi.ceremonyTitle || 'Lễ Vu Quy'} của ${brideShortLive} & ${groomShortLive} tại ${bVi.venueHall || 'Tư gia Nhà Gái'} (${bVi.dateShort || '17.01.2027'})!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${generatedUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
     }
 
     try {
       await navigator.clipboard.writeText(msg);
-      showToast(`✓ Đã sao chép mẫu lời mời (${activeLangObj.name})!`);
+      if (!invitations.some((x) => x.url === generatedUrl)) {
+        const created = await recordCreatedInvitation(buildCurrentGuestPayload());
+        showToast(
+          created.syncedToDb
+            ? `Đã sao chép lời mời mẫu & tạo thiệp thành công!`
+            : `Đã sao chép lời mời mẫu (đang chờ đồng bộ).`
+        );
+      } else {
+        showToast(`Đã sao chép mẫu lời mời (${activeLangObj.name})!`);
+      }
     } catch {
       showToast('Không thể sao chép văn bản.');
     }
   };
 
-  const handleDownloadQr = () => {
+  const rowQrWrapRef = useRef(null);
+  const [rowQrTargetUrl, setRowQrTargetUrl] = useState('');
+
+  const buildQrCardMetadata = (sideKey, langCode) => {
+    const isGroomCard = sideKey === 'groom';
+    const bVi = settings?.bride || {};
+    const gVi = settings?.groom || {};
+    const bLoc = langCode === 'vi' ? bVi : { ...bVi, ...(bVi.i18n?.[langCode] || {}) };
+    const gLoc = langCode === 'vi' ? gVi : { ...gVi, ...(gVi.i18n?.[langCode] || {}) };
+    const activeSideLoc = isGroomCard ? gLoc : bLoc;
+    const activeSideVi = isGroomCard ? gVi : bVi;
+
+    const bInitialSaved = extractAsciiInitial(bVi?.shortName || bVi?.fullName || 'Thu Hiền', 'H');
+    const gInitialSaved = extractAsciiInitial(gVi?.shortName || gVi?.fullName || 'Đình Huy', 'H');
+    const customMono = String(settings?.theme?.monogram || '').trim();
+    const resolvedMonogram =
+      customMono && customMono.toUpperCase() !== 'HH'
+        ? customMono
+        : `${bInitialSaved}${gInitialSaved}`;
+
+    return {
+      monogram: resolvedMonogram,
+      dateShort:
+        activeSideVi?.dateShort || (isGroomCard ? '24.01.2027' : '17.01.2027'),
+      ceremonyTitle:
+        activeSideLoc?.ceremonyTitle ||
+        (isGroomCard ? 'LỄ THÀNH HÔN' : 'LỄ VU QUY'),
+      brideShortName: bLoc?.shortName || bVi?.shortName || 'Thu Hiền',
+      groomShortName: gLoc?.shortName || gVi?.shortName || 'Đình Huy',
+      venueHall:
+        activeSideLoc?.venueHall ||
+        (isGroomCard ? 'Nhà hàng White Palace' : 'Tư gia Nhà Gái'),
+    };
+  };
+
+  const triggerQrCardFileDownload = (dataUrl, sideKey, guestLabel, langCode, monogramLabel = dynamicCoupleMonogram) => {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    const sideSlug = sideKey === 'groom' ? 'ChuRe' : 'CoDau';
+    const safeGuest =
+      String(guestLabel || 'Khach')
+        .trim()
+        .replace(/[\\/:*?"<>|]+/g, '')
+        .replace(/\s+/g, '-') || 'Khach';
+    a.download = `Thiep-QR-${monogramLabel || 'HH'}-${sideSlug}-${safeGuest}-${String(langCode || 'vi').toUpperCase()}.png`;
+    a.click();
+  };
+
+  const handleDownloadQr = async () => {
     const canvas = qrRef.current?.querySelector('canvas');
     if (!canvas) return;
-    const url = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    const sideSlug = guestCardSide === 'groom' ? 'ChuRe' : 'CoDau';
-    a.download = `QR-Thiep-${sideSlug}-${guestName.trim().replace(/\s+/g, '-') || 'Khach'}-${selectedLang.toUpperCase()}.png`;
-    a.click();
-    showToast('✓ Đã tải ảnh mã QR về máy!');
+    try {
+      const meta = buildQrCardMetadata(guestCardSide, selectedLang);
+      const cardDataUrl = await renderWeddingQrCardDataUrl({
+        qrCanvas: canvas,
+        side: guestCardSide,
+        guestName: guestName.trim(),
+        inviter: activeInviter,
+        lang: selectedLang,
+        ...meta,
+      });
+      triggerQrCardFileDownload(cardDataUrl, guestCardSide, guestName, selectedLang);
+      if (generatedUrl && guestName.trim() && !invitations.some((x) => x.url === generatedUrl)) {
+        void recordCreatedInvitation(buildCurrentGuestPayload());
+      }
+      showToast(
+        `Đã tải thiệp QR dập nổi ${meta.monogram} (${meta.dateShort}) cho "${guestName.trim()}"!`
+      );
+    } catch {
+      showToast('Không thể tạo ảnh thiệp QR. Vui lòng thử lại.');
+    }
+  };
+
+  const handleDownloadRowQrCard = async (item) => {
+    if (!item?.url) return;
+    setRowQrTargetUrl(item.url);
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+    const canvas = rowQrWrapRef.current?.querySelector('canvas');
+    if (!canvas) {
+      showToast('Không thể khởi tạo mã QR cho khách mời này.');
+      return;
+    }
+    try {
+      const itemSide = item.side === 'groom' ? 'groom' : 'bride';
+      const itemLang = item.lang || 'vi';
+      const meta = buildQrCardMetadata(itemSide, itemLang);
+      const cardDataUrl = await renderWeddingQrCardDataUrl({
+        qrCanvas: canvas,
+        side: itemSide,
+        guestName: item.guestName || '',
+        inviter: localizeInviterName(item.inviter || '', itemLang, settings),
+        lang: itemLang,
+        ...meta,
+      });
+      triggerQrCardFileDownload(cardDataUrl, itemSide, item.guestName, itemLang);
+      showToast(
+        `Đã tải thiệp QR dập nổi ${meta.monogram} (${meta.dateShort}) cho "${item.guestName}"!`
+      );
+    } catch {
+      showToast('Không thể tạo ảnh thiệp QR. Vui lòng thử lại.');
+    }
   };
 
   // ── Created Invitations Filtering & Pagination (Scoped Strictly to Active Bride / Groom Guest Page) ──
   const [invSearch, setInvSearch] = useState('');
+  const [invInviterFilter, setInvInviterFilter] = useState('all');
   const [invPage, setInvPage] = useState(1);
-  const INV_PAGE_SIZE = 10;
+  const [invPageSize, setInvPageSize] = useState(30);
 
   useEffect(() => {
     setInvPage(1);
     setInvSearch('');
+    setInvInviterFilter('all');
+    setGuestMusicPage(1);
   }, [guestCardSide]);
+
+  const sideInvitations = useMemo(
+    () =>
+      invitations.filter((item) => {
+        const itemSide = item.side === 'groom' ? 'groom' : 'bride';
+        return itemSide === guestCardSide;
+      }),
+    [invitations, guestCardSide]
+  );
+
+  const inviterFilterOptions = useMemo(() => {
+    const basePresets = buildLocalizedInviterPresets(guestCardSide, 'vi', settings);
+    const counts = new Map(basePresets.map((label) => [label, 0]));
+    for (const item of sideInvitations) {
+      const canonicalVi = localizeInviterName(item.inviter || '', 'vi', settings) || 'Khác';
+      counts.set(canonicalVi, (counts.get(canonicalVi) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([label, count]) => ({ label, count }));
+  }, [guestCardSide, settings, sideInvitations]);
 
   const filteredInvitations = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
-    return invitations.filter((item) => {
-      const itemSide = item.side === 'groom' ? 'groom' : 'bride';
-      if (itemSide !== guestCardSide) return false;
+    return sideInvitations.filter((item) => {
+      const canonicalVi = localizeInviterName(item.inviter || '', 'vi', settings);
+      const displayInviter = localizeInviterName(item.inviter || '', item.lang || 'vi', settings);
+      if (invInviterFilter !== 'all' && canonicalVi !== invInviterFilter) {
+        return false;
+      }
       if (q) {
-        const hay = `${item.guestName || ''} ${item.inviter || ''} ${item.songTitle || ''}`.toLowerCase();
+        const hay = `${item.guestName || ''} ${item.inviter || ''} ${canonicalVi} ${displayInviter} ${item.songTitle || ''}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
-  }, [invitations, guestCardSide, invSearch]);
+  }, [sideInvitations, invInviterFilter, invSearch, settings]);
 
-  const totalInvPages = Math.max(1, Math.ceil(filteredInvitations.length / INV_PAGE_SIZE));
+  const totalInvPages = Math.max(1, Math.ceil(filteredInvitations.length / invPageSize));
   const safeInvPage = Math.min(invPage, totalInvPages);
   const pagedInvitations = useMemo(() => {
-    const start = (safeInvPage - 1) * INV_PAGE_SIZE;
-    return filteredInvitations.slice(start, start + INV_PAGE_SIZE);
-  }, [filteredInvitations, safeInvPage]);
+    const start = (safeInvPage - 1) * invPageSize;
+    return filteredInvitations.slice(start, start + invPageSize);
+  }, [filteredInvitations, safeInvPage, invPageSize]);
 
   // ── RSVP Confirmations Filtering & Pagination ──
   const [rsvpFilter, setRsvpFilter] = useState('all');
   const [rsvpSearch, setRsvpSearch] = useState('');
   const [rsvpPage, setRsvpPage] = useState(1);
-  const RSVP_PAGE_SIZE = 10;
+  const [rsvpPageSize, setRsvpPageSize] = useState(30);
 
   const filteredRsvps = useMemo(() => {
     const q = rsvpSearch.trim().toLowerCase();
     return rsvps.filter((item) => {
-      if (rsvpFilter !== 'all' && item.invitationType !== rsvpFilter) return false;
+      if (rsvpFilter !== 'all' && resolveRsvpGuestGroup(item) !== rsvpFilter) {
+        return false;
+      }
       if (q) {
-        const hay = `${item.fullName || ''} ${item.side || ''}`.toLowerCase();
+        const hay = `${item.fullName || ''} ${item.side || ''} ${item.message || ''}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
   }, [rsvps, rsvpFilter, rsvpSearch]);
 
-  const totalRsvpPages = Math.max(1, Math.ceil(filteredRsvps.length / RSVP_PAGE_SIZE));
+  const totalRsvpPages = Math.max(1, Math.ceil(filteredRsvps.length / rsvpPageSize));
   const safeRsvpPage = Math.min(rsvpPage, totalRsvpPages);
   const pagedRsvps = useMemo(() => {
-    const start = (safeRsvpPage - 1) * RSVP_PAGE_SIZE;
-    return filteredRsvps.slice(start, start + RSVP_PAGE_SIZE);
-  }, [filteredRsvps, safeRsvpPage]);
+    const start = (safeRsvpPage - 1) * rsvpPageSize;
+    return filteredRsvps.slice(start, start + rsvpPageSize);
+  }, [filteredRsvps, safeRsvpPage, rsvpPageSize]);
 
   // ── Derived Metrics ──
   const brideInvCount = useMemo(
@@ -1180,11 +1899,15 @@ export default function Admin() {
     [invitations]
   );
   const brideRsvpCount = useMemo(
-    () => rsvps.filter((x) => x.invitationType !== 'groom').length,
+    () => rsvps.filter((x) => resolveRsvpGuestGroup(x) === 'bride').length,
     [rsvps]
   );
   const groomRsvpCount = useMemo(
-    () => rsvps.filter((x) => x.invitationType === 'groom').length,
+    () => rsvps.filter((x) => resolveRsvpGuestGroup(x) === 'groom').length,
+    [rsvps]
+  );
+  const mutualRsvpCount = useMemo(
+    () => rsvps.filter((x) => resolveRsvpGuestGroup(x) === 'mutual').length,
     [rsvps]
   );
 
@@ -1250,110 +1973,375 @@ export default function Admin() {
     });
   };
 
-  const updateScheduleItem = (sideKey, index, field, value, lang = sidePreviewLang) => {
+  const editSchedules = (sideKey, update) => {
     setDraft((prev) => {
-      const sidePrev = prev[sideKey] || {};
-      if (lang === 'vi') {
-        const list = [...(sidePrev.scheduleItems || [])];
-        list[index] = { ...(list[index] || {}), [field]: value };
-        return {
-          ...prev,
-          [sideKey]: { ...sidePrev, scheduleItems: list },
-        };
-      }
-      const langBranch = sidePrev.i18n?.[lang] || {};
-      const list = [...(langBranch.scheduleItems || [])];
-      list[index] = { ...(list[index] || {}), [field]: value };
+      const side = prev[sideKey];
+      const edit = (branch, language) => ({
+        ...branch,
+        scheduleItems: update(branch.scheduleItems, language),
+      });
       return {
         ...prev,
         [sideKey]: {
-          ...sidePrev,
+          ...edit(side, 'vi'),
           i18n: {
-            ...(sidePrev.i18n || {}),
-            [lang]: { ...langBranch, scheduleItems: list },
+            ...side.i18n,
+            en: edit(side.i18n.en, 'en'),
+            zh: edit(side.i18n.zh, 'zh'),
           },
         },
       };
     });
   };
 
-  const addScheduleItem = (sideKey, lang = sidePreviewLang) => {
-    const newEntry =
-      lang === 'en'
-        ? { time: '18:00 PM', title: 'NEW EVENT', detail: 'Activity description...' }
-        : lang === 'zh'
-          ? { time: '18:00 PM', title: '新环节', detail: '活动详情...' }
-          : { time: '18:00 PM', title: 'MỤC MỚI', detail: 'Mô tả hoạt động...' };
+  const updateScheduleItem = (sideKey, index, field, value) => {
+    editSchedules(sideKey, (items, language) => {
+      if (field !== 'time' && language !== sidePreviewLang) return items;
+      return items.map((item, idx) => idx === index ? { ...item, [field]: value } : item);
+    });
+  };
 
+  const addScheduleItem = (sideKey) => {
+    const entries = {
+      vi: { title: 'MỤC MỚI', detail: 'Mô tả hoạt động...' },
+      en: { title: 'NEW EVENT', detail: 'Activity description...' },
+      zh: { title: '新环节', detail: '活动详情...' },
+    };
+    editSchedules(sideKey, (items, language) => [...items, { time: '06:00 PM', ...entries[language] }]);
+  };
+
+  const removeScheduleItem = (sideKey, index) => {
+    editSchedules(sideKey, (items) => items.filter((_, idx) => idx !== index));
+  };
+
+  // ── Per-Side RSVP "Bạn là khách của ai?" Option Customizer (Bride & Groom independent) ──
+  const getSideRsvpOptions = (sideKey) => {
+    const list = draft?.[sideKey]?.rsvpSideOptions;
+    return Array.isArray(list) ? list : buildDefaultRsvpSideOptions(sideKey);
+  };
+
+  const setSideRsvpOptions = (sideKey, updater) => {
     setDraft((prev) => {
       const sidePrev = prev[sideKey] || {};
-      if (lang === 'vi') {
-        return {
-          ...prev,
-          [sideKey]: {
-            ...sidePrev,
-            scheduleItems: [...(sidePrev.scheduleItems || []), newEntry],
-          },
-        };
-      }
-      const langBranch = sidePrev.i18n?.[lang] || {};
+      const currentList = Array.isArray(sidePrev.rsvpSideOptions)
+        ? sidePrev.rsvpSideOptions
+        : buildDefaultRsvpSideOptions(sideKey);
       return {
         ...prev,
         [sideKey]: {
           ...sidePrev,
-          i18n: {
-            ...(sidePrev.i18n || {}),
-            [lang]: {
-              ...langBranch,
-              scheduleItems: [...(langBranch.scheduleItems || []), newEntry],
+          rsvpSideOptions: updater(currentList),
+        },
+      };
+    });
+  };
+
+  const toggleRsvpSideOption = (sideKey, optId) => {
+    setSideRsvpOptions(sideKey, (list) =>
+      list.map((item) =>
+        item.id === optId ? { ...item, enabled: item.enabled === false } : item
+      )
+    );
+  };
+
+  const updateRsvpSideOptionLabel = (sideKey, optId, value, lang = sidePreviewLang) => {
+    setSideRsvpOptions(sideKey, (list) =>
+      list.map((item) => {
+        if (item.id !== optId) return item;
+        const prevLabel = item.label && typeof item.label === 'object' ? item.label : {};
+        return {
+          ...item,
+          label: {
+            ...prevLabel,
+            [lang]: value,
+          },
+        };
+      })
+    );
+  };
+
+  const addRsvpSideOption = (sideKey) => {
+    const newId = `opt_${Date.now().toString(36)}`;
+    setSideRsvpOptions(sideKey, (list) => [
+      ...list,
+      {
+        id: newId,
+        enabled: true,
+        label: {
+          vi: sideKey === 'groom' ? 'Bạn bè & Đồng nghiệp Chú Rể' : 'Bạn bè & Đồng nghiệp Cô Dâu',
+          en: sideKey === 'groom' ? "Groom's Friends & Colleagues" : "Bride's Friends & Colleagues",
+          zh: sideKey === 'groom' ? '新郎朋友与同事' : '新娘朋友与同事',
+        },
+      },
+    ]);
+  };
+
+  const removeRsvpSideOption = (sideKey, optId) => {
+    setSideRsvpOptions(sideKey, (list) => list.filter((item) => item.id !== optId));
+  };
+
+  const resetRsvpSideOptions = (sideKey) => {
+    setSideRsvpOptions(sideKey, () => buildDefaultRsvpSideOptions(sideKey));
+  };
+
+  // ── Database Auxiliary Content, Theme & Media Updaters ──
+  const [auxSectionTab, setAuxSectionTab] = useState('rsvp');
+  const [mediaCatFilter, setMediaCatFilter] = useState('all');
+  const [galleryEditLang, setGalleryEditLang] = useState('vi');
+  const [galleryCatFilter, setGalleryCatFilter] = useState('all');
+
+  const updateAuxiliaryField = (lang, group, key, value) => {
+    setDraft((prev) => ({
+      ...prev,
+      auxiliary: {
+        ...(prev.auxiliary || {}),
+        [lang]: {
+          ...(prev.auxiliary?.[lang] || {}),
+          [group]: {
+            ...(prev.auxiliary?.[lang]?.[group] || {}),
+            [key]: value,
+          },
+        },
+      },
+    }));
+  };
+
+  const updateThemeField = (key, value) => {
+    setDraft((prev) => ({
+      ...prev,
+      theme: {
+        ...(prev.theme || {}),
+        [key]: value,
+      },
+    }));
+  };
+
+  const updateMediaSlot = (slotKey, patch) => {
+    setDraft((prev) => {
+      const prevSlot = prev.media?.[slotKey] || DEFAULT_MEDIA_SLOTS[slotKey] || {};
+      const nextSlot = { ...prevSlot, ...patch };
+      const next = {
+        ...prev,
+        media: {
+          ...(prev.media || {}),
+          [slotKey]: nextSlot,
+        },
+      };
+      if (slotKey === 'bride_avatar' && patch.src) {
+        next.bride = { ...(prev.bride || {}), avatar: patch.src };
+      } else if (slotKey === 'groom_avatar' && patch.src) {
+        next.groom = { ...(prev.groom || {}), avatar: patch.src };
+      } else if (slotKey === 'bride_venue_etching' && patch.src) {
+        next.bride = { ...(prev.bride || {}), venueEtching: patch.src };
+      } else if (slotKey === 'groom_venue_etching' && patch.src) {
+        next.groom = { ...(prev.groom || {}), venueEtching: patch.src };
+      }
+      return next;
+    });
+  };
+
+  const resetMediaSlot = (slotKey) => {
+    const defSlot = DEFAULT_MEDIA_SLOTS[slotKey];
+    if (!defSlot) return;
+    updateMediaSlot(slotKey, { src: defSlot.src, position: defSlot.position });
+  };
+
+  const handleUploadMediaSlot = async (slotKey, file) => {
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 1500, 0.82);
+      updateMediaSlot(slotKey, { src: dataUrl });
+      showToast('✓ Đã nén WebP & nạp ảnh — bấm Lưu để cập nhật!');
+    } catch (err) {
+      showToast(err.message || 'Không xử lý được tệp ảnh.');
+    }
+  };
+
+  const updateGalleryPhoto = (photoId, patch, lang = galleryEditLang) => {
+    setDraft((prev) => {
+      const current = Array.isArray(prev.gallery) ? prev.gallery : [];
+      return {
+        ...prev,
+        gallery: current.map((item) => {
+          if (item.id !== photoId) return item;
+          const normalizedPatch = { ...patch };
+          if (
+            'src' in normalizedPatch &&
+            !('fullSrc' in normalizedPatch) &&
+            !/^\/photos\/tuan-\d{4}\.(?:webp|jpe?g)$/i.test(String(normalizedPatch.src || ''))
+          ) {
+            normalizedPatch.fullSrc = normalizedPatch.src;
+            normalizedPatch.thumbnail = normalizedPatch.src;
+          }
+          if (lang === 'vi' || (!('title' in normalizedPatch) && !('caption' in normalizedPatch))) {
+            return { ...item, ...normalizedPatch };
+          }
+          const { title, caption, ...rest } = normalizedPatch;
+          const prevLoc = item.i18n?.[lang] || {};
+          return {
+            ...item,
+            ...rest,
+            i18n: {
+              ...(item.i18n || {}),
+              [lang]: {
+                ...prevLoc,
+                ...(title !== undefined ? { title } : {}),
+                ...(caption !== undefined ? { caption } : {}),
+              },
             },
-          },
-        },
+          };
+        }),
       };
     });
   };
 
-  const removeScheduleItem = (sideKey, index, lang = sidePreviewLang) => {
-    setDraft((prev) => {
-      const sidePrev = prev[sideKey] || {};
-      if (lang === 'vi') {
-        const list = (sidePrev.scheduleItems || []).filter((_, idx) => idx !== index);
-        return {
-          ...prev,
-          [sideKey]: { ...sidePrev, scheduleItems: list },
-        };
+  const handleUploadGalleryPhoto = async (photoId, file) => {
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, 1500, 0.82);
+      updateGalleryPhoto(photoId, { src: dataUrl, fullSrc: dataUrl, thumbnail: dataUrl }, 'vi');
+      showToast('✓ Đã thay ảnh mới — bấm Lưu để cập nhật!');
+    } catch (err) {
+      showToast(err.message || 'Không xử lý được tệp ảnh.');
+    }
+  };
+
+  const handleAddGalleryPhoto = async (file = null) => {
+    let initialSrc = '/photos/tuan-0923.webp';
+    if (file) {
+      try {
+        initialSrc = await compressImageFileToDataUrl(file, 1500, 0.82);
+      } catch (err) {
+        showToast(err.message || 'Không xử lý được tệp ảnh.');
+        return;
       }
-      const langBranch = sidePrev.i18n?.[lang] || {};
-      const list = (langBranch.scheduleItems || []).filter((_, idx) => idx !== index);
-      return {
-        ...prev,
-        [sideKey]: {
-          ...sidePrev,
-          i18n: {
-            ...(sidePrev.i18n || {}),
-            [lang]: { ...langBranch, scheduleItems: list },
-          },
+    }
+    setDraft((prev) => {
+      const current = Array.isArray(prev.gallery) ? prev.gallery : [];
+      const maxId = current.reduce((m, p) => Math.max(m, Number(p.id) || 0), 0);
+      const nextItem = {
+        id: maxId + 1,
+        sortOrder: current.length + 1,
+        src: initialSrc,
+        fullSrc: file ? initialSrc : '',
+        thumbnail: file ? initialSrc : '',
+        category: galleryCatFilter === 'all' ? 'grand-hall' : galleryCatFilter,
+        position: '50% 28%',
+        cameoPosition: '50% 28%',
+        cameoZoom: 1.15,
+        inCameo: true,
+        active: true,
+        title: 'Khoảnh Khắc Hạnh Phúc',
+        caption: 'Lưu giữ kỷ niệm ngày chung đôi',
+        i18n: {
+          en: { title: 'Cherished Moment', caption: 'Celebrating our wedding day together' },
+          zh: { title: '幸福瞬间', caption: '记录我们喜结连理的美好时刻' },
         },
       };
+      return {
+        ...prev,
+        gallery: [nextItem, ...current],
+      };
     });
+    showToast('✓ Đã thêm ảnh vào Album — bấm Lưu để cập nhật!');
+  };
+
+  const removeGalleryPhoto = (photoId) => {
+    setDraft((prev) => ({
+      ...prev,
+      gallery: (prev.gallery || []).filter((item) => item.id !== photoId),
+    }));
+  };
+
+  const moveGalleryPhoto = (photoId, dir) => {
+    setDraft((prev) => {
+      const arr = [...(prev.gallery || [])];
+      const idx = arr.findIndex((p) => p.id === photoId);
+      const targetIdx = idx + dir;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= arr.length) return prev;
+      [arr[idx], arr[targetIdx]] = [arr[targetIdx], arr[idx]];
+      return { ...prev, gallery: arr.map((p, i) => ({ ...p, sortOrder: i + 1 })) };
+    });
+  };
+
+  const persistCms = async (action, successMessage) => {
+    if (savingSettingsRef.current) return;
+    savingSettingsRef.current = true;
+    setSavingSettings(true);
+    try {
+      await action();
+      showToast(successMessage);
+    } catch (error) {
+      if (error.response?.status === 409 || error.code === 'CMS_REVISION_CONFLICT') {
+        await syncCmsSettings(true).catch(() => {});
+        showToast('Thiệp vừa được cập nhật ở tab khác. Hãy bấm Lưu thêm một lần nữa để ghi đè.');
+      } else {
+        const serverMsg = error?.response?.data?.message;
+        showToast(serverMsg || 'Chưa lưu được thay đổi. Vui lòng thử lại.');
+      }
+    } finally {
+      savingSettingsRef.current = false;
+      setSavingSettings(false);
+    }
+  };
+
+  const resolveDraftRevision = async () => {
+    if (editor.revision !== null) return editor.revision;
+    const confirmed = await syncCmsSettings(true);
+    return confirmed.revision ?? 0;
+  };
+
+  const updateSavedDraft = (saved) => {
+    setEditor((current) => ({
+      draft: current.draft === draft || !hasSettingsChanges(current.draft, current.base) ? saved.settings : current.draft,
+      base: saved.settings,
+      revision: saved.revision,
+    }));
+  };
+
+  const saveDraftWithRevisionRetry = async (targetDraft) => {
+    const revision = await resolveDraftRevision();
+    try {
+      return await saveCmsSettings(targetDraft, revision);
+    } catch (error) {
+      if (error?.response?.status !== 409) throw error;
+      const latest = await syncCmsSettings(true);
+      return saveCmsSettings(targetDraft, latest.revision ?? 0);
+    }
   };
 
   const handleSaveSettings = async (label = 'cấu hình thiệp') => {
-    await saveCmsSettings(draft);
-    showToast(`✓ Đã lưu cập nhật ${label} thành công!`);
+    await persistCms(async () => {
+      updateSavedDraft(await saveDraftWithRevisionRetry(draft));
+    }, `✓ Đã cập nhật ${label} thành công!`);
   };
 
   const handleResetAllSettings = async () => {
-    if (
-      window.confirm(
-        'Khôi phục toàn bộ nội dung thiệp Cô dâu, Chú rể, Footer và Nhạc nền về mặc định ban đầu?'
-      )
-    ) {
-      const fresh = await resetCmsSettings();
-      setDraft(fresh);
+    if (!window.confirm('Khôi phục toàn bộ nội dung thiệp Cô dâu, Chú rể, Footer và Nhạc nền về mặc định ban đầu?')) return;
+    await persistCms(async () => {
+      const revision = await resolveDraftRevision();
+      try {
+        updateSavedDraft(await resetCmsSettings(revision));
+      } catch (error) {
+        if (error?.response?.status !== 409) throw error;
+        const latest = await syncCmsSettings(true);
+        updateSavedDraft(await resetCmsSettings(latest.revision ?? 0));
+      }
       setPreviewKey((k) => k + 1);
-      showToast('✓ Đã khôi phục cấu hình mặc định!');
-    }
+    }, 'Đã khôi phục cấu hình mặc định!');
+  };
+
+  const loadLegacyDraft = () => {
+    if ((isDirty || settingsRevision > 0) && !window.confirm('Mở bản lưu cũ của cả hai thiệp để kiểm tra trước khi lưu?')) return;
+    setEditor({ draft: legacySettings, base: settings, revision: settingsRevision });
+    setLegacySettingsLoaded(true);
+    if (!['bride', 'groom'].includes(activeTab)) switchTab('bride');
+    showToast('Đã mở bản lưu trên máy. Bấm Lưu để đồng bộ sang các thiết bị.');
+  };
+
+  const loadLatestDraft = () => {
+    if (!window.confirm('Bỏ bản nháp để mở nội dung mới nhất đã lưu?')) return;
+    setEditor({ draft: settings, base: settings, revision: settingsRevision });
   };
 
   // Dashboard Live Preview URL (?preview=1 enables live postMessage draft & scroll sync)
@@ -1378,6 +2366,10 @@ export default function Admin() {
     groom: {
       title: 'Chỉnh sửa Thiệp Chú rể',
       badge: `${draft?.groom?.dateShort || '24.01.2027'} • Đã tạo ${groomInvCount} • RSVP ${groomRsvpCount}`,
+    },
+    images: {
+      title: 'Hình ảnh & Album cưới',
+      badge: `${Object.keys(DEFAULT_MEDIA_SLOTS).length} vị trí ảnh • ${(draft?.gallery || []).length} ảnh Album`,
     },
     music: {
       title: 'Nhạc nền mặc định',
@@ -1424,13 +2416,60 @@ export default function Admin() {
     return (
       <div
         className={`${styles.studioSplitLayout} ${
-          sidePreviewDevice === 'desktop' ? styles.studioSplitDesktop : ''
+          sidePreviewDevice === 'desktop'
+            ? styles.studioSplitDesktop
+            : sidePreviewDevice === 'tablet'
+              ? styles.studioSplitTablet
+              : ''
         }`}
       >
+        {/* MOBILE ONLY (< 768px): Sticky Edit / Live Preview Switcher + VI/EN/ZH Language Pills */}
+        <div className={styles.mobileStudioBar}>
+          <div className={styles.mobileModeTabs}>
+            <button
+              type="button"
+              className={`${styles.mobileModeBtn} ${
+                studioMobileMode === 'edit' ? styles.mobileModeBtnActive : ''
+              }`}
+              onClick={() => switchMobileStudioMode('edit')}
+            >
+              <PenLine size={13} />
+              <span>Sửa nội dung</span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.mobileModeBtn} ${
+                studioMobileMode === 'preview' ? styles.mobileModeBtnActive : ''
+              }`}
+              onClick={() => switchMobileStudioMode('preview')}
+            >
+              <Eye size={13} />
+              <span>Xem trước</span>
+            </button>
+          </div>
+
+          <div className={styles.langPillGroup}>
+            {LANGUAGE_OPTIONS.map((l) => (
+              <button
+                key={l.code}
+                type="button"
+                className={`${styles.smallLangPill} ${
+                  sidePreviewLang === l.code ? styles.smallLangPillActive : ''
+                }`}
+                onClick={() => setSidePreviewLang(l.code)}
+              >
+                {l.code.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* LEFT PANE: Independently Scrollable Editor Ordered 1:1 With Invitation Sections */}
         <div
           ref={editorPaneRef}
-          className={styles.studioEditorPane}
+          className={`${styles.studioEditorPane} ${
+            studioMobileMode === 'preview' ? styles.studioPaneHiddenMobile : ''
+          }`}
           onScroll={handleStudioEditorScroll}
           onFocusCapture={handleStudioFocusCapture}
         >
@@ -1452,6 +2491,7 @@ export default function Admin() {
             <button
               type="button"
               className={styles.btnJumpBarSave}
+              disabled={savingSettings}
               onClick={() =>
                 handleSaveSettings(
                   `${isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'} (${sidePreviewLang.toUpperCase()})`
@@ -1696,16 +2736,14 @@ export default function Admin() {
                   <div key={idx} className={styles.scheduleEditorItem}>
                     <div className={styles.scheduleRowTop}>
                       <span className={styles.scheduleStepBadge}>Mốc #{idx + 1}</span>
-                      {(sideObj.scheduleItems || []).length > 1 && (
-                        <button
-                          type="button"
-                          className={styles.iconDangerBtn}
-                          title="Xoá mốc giờ này"
-                          onClick={() => removeScheduleItem(sideKey, idx)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={styles.iconDangerBtn}
+                        title="Xoá mốc giờ này"
+                        onClick={() => removeScheduleItem(sideKey, idx)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
                     </div>
                     <div className={styles.fieldGrid2}>
                       <div className={styles.fieldGroup}>
@@ -1861,10 +2899,103 @@ export default function Admin() {
                 />
               </div>
 
-              <div className={styles.panelFooterRight}>
+              {/* Per-Side Customizable "Bạn là khách của ai?" Options */}
+              <div className={styles.rsvpOptionsBlock}>
+                <div className={styles.rsvpOptionsHeader}>
+                  <div>
+                    <h4 className={styles.rsvpOptionsTitle}>
+                      Tùy chỉnh mục &ldquo;Bạn là khách của ai?&rdquo; ({sidePreviewLang.toUpperCase()})
+                    </h4>
+                    <p className={styles.rsvpOptionsHint}>
+                      Bật/tắt hoặc sửa tên từng lựa chọn riêng cho {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}. Khi khách chọn <strong>Bạn chung</strong>, xác nhận được lưu riêng (không gửi sang Make).
+                    </p>
+                  </div>
+                  <div className={styles.rsvpOptionsActions}>
+                    <button
+                      type="button"
+                      className={styles.btnSmallOutline}
+                      onClick={() => addRsvpSideOption(sideKey)}
+                    >
+                      <Plus size={12} />
+                      <span>Thêm lựa chọn</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.btnSmallOutline}
+                      title="Khôi phục 3 lựa chọn mặc định"
+                      onClick={() => resetRsvpSideOptions(sideKey)}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Mặc định</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className={styles.rsvpOptionList}>
+                  {getSideRsvpOptions(sideKey).map((opt) => {
+                    const isEnabled = opt.enabled !== false;
+                    const labelValue =
+                      (typeof opt.label === 'object'
+                        ? opt.label?.[sidePreviewLang] ?? opt.label?.vi
+                        : opt.label) || '';
+                    const isDbOnlyMutual =
+                      opt.id === 'mutual' || isMutualRsvpRecord({ side: labelValue });
+                    return (
+                      <div
+                        key={opt.id}
+                        className={`${styles.rsvpOptionRow} ${
+                          !isEnabled ? styles.rsvpOptionRowDisabled : ''
+                        }`}
+                      >
+                        <label className={styles.rsvpOptionCheckLabel}>
+                          <input
+                            type="checkbox"
+                            checked={isEnabled}
+                            onChange={() => toggleRsvpSideOption(sideKey, opt.id)}
+                          />
+                          <span>{isEnabled ? 'Hiện' : 'Ẩn'}</span>
+                        </label>
+                        <input
+                          type="text"
+                          className={`${styles.textInput} ${styles.rsvpOptionInput}`}
+                          placeholder="Tên nhóm khách mời..."
+                          value={labelValue}
+                          onChange={(e) =>
+                            updateRsvpSideOptionLabel(
+                              sideKey,
+                              opt.id,
+                              e.target.value,
+                              sidePreviewLang
+                            )
+                          }
+                        />
+                        {isDbOnlyMutual && (
+                          <span
+                            className={styles.rsvpOptionDbBadge}
+                            title="Khách chọn mục này sẽ được lưu riêng trên hệ thống, không gửi qua Make.com"
+                          >
+                            Không gửi Make
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className={styles.iconDangerBtn}
+                          title="Xoá lựa chọn này"
+                          onClick={() => removeRsvpSideOption(sideKey, opt.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className={styles.panelFooterRight} style={{ marginTop: 12 }}>
                 <button
                   type="button"
                   className={styles.btnPrimary}
+                  disabled={savingSettings}
                   onClick={() => handleSaveSettings(isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu')}
                 >
                   <Save size={15} />
@@ -1876,7 +3007,11 @@ export default function Admin() {
         </div>
 
         {/* RIGHT PANE: Sticky / Full-Height Scroll-Synced Live Preview */}
-        <aside className={styles.studioPreviewPane}>
+        <aside
+          className={`${styles.studioPreviewPane} ${
+            studioMobileMode === 'edit' ? styles.studioPaneHiddenMobile : ''
+          }`}
+        >
           <div className={styles.studioPreviewBar}>
             <div className={styles.syncStatusPill}>
               <span className={styles.syncLiveDot} />
@@ -1920,7 +3055,7 @@ export default function Admin() {
                 className={`${styles.iconToggle} ${
                   sidePreviewDevice === 'mobile' ? styles.iconToggleActive : ''
                 }`}
-                title="Khung Điện thoại"
+                title="Khung Điện thoại (390 × 844)"
                 onClick={() => setSidePreviewDevice('mobile')}
               >
                 <Smartphone size={13} />
@@ -1928,9 +3063,19 @@ export default function Admin() {
               <button
                 type="button"
                 className={`${styles.iconToggle} ${
+                  sidePreviewDevice === 'tablet' ? styles.iconToggleActive : ''
+                }`}
+                title="Khung Tablet / iPad (820 × 1180)"
+                onClick={() => setSidePreviewDevice('tablet')}
+              >
+                <Tablet size={13} />
+              </button>
+              <button
+                type="button"
+                className={`${styles.iconToggle} ${
                   sidePreviewDevice === 'desktop' ? styles.iconToggleActive : ''
                 }`}
-                title="Khung Rộng"
+                title="Khung Máy tính (1440 × 860)"
                 onClick={() => setSidePreviewDevice('desktop')}
               >
                 <Monitor size={13} />
@@ -1973,12 +3118,22 @@ export default function Admin() {
           ═══════════════════════════════════════════════════ */}
       <aside className={`${styles.sidebar} ${sidebarOpen ? styles.sidebarOpen : ''}`}>
         <div className={styles.brandBlock}>
+          <button
+            type="button"
+            className={styles.sidebarCloseBtn}
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Đóng menu"
+          >
+            <X size={17} />
+          </button>
           <div className={styles.monogramCrest}>
-            <span>H</span>
+            <span>{brideInitial}</span>
             <span className={styles.monogramAmp}>&amp;</span>
-            <span>H</span>
+            <span>{groomInitial}</span>
           </div>
-          <div className={styles.brandSubtitle}>Thiệp cưới Hiền &amp; Huy</div>
+          <div className={styles.brandSubtitle}>
+            Thiệp cưới {brideGivenName} &amp; {groomGivenName}
+          </div>
           <div className={styles.brandDivider}>
             <span />
             <i>∞</i>
@@ -2118,7 +3273,6 @@ export default function Admin() {
             </button>
             <h1 className={styles.pageHeading}>{headerMeta.title}</h1>
             <span className={styles.headerContextPill}>{headerMeta.badge}</span>
-            {isDirty && <span className={styles.unsavedBadge}>● Chưa lưu</span>}
           </div>
 
           <div className={styles.headerRight}>
@@ -2130,10 +3284,12 @@ export default function Admin() {
                 <button
                   type="button"
                   className={styles.btnHeaderSave}
+                  disabled={savingSettings}
                   onClick={() => handleSaveSettings('Thiệp Cô dâu')}
                 >
                   <Save size={14} />
-                  <span>Lưu thay đổi</span>
+                  <span>Lưu</span>
+                  <span className={styles.hideOnMobile}>thay đổi</span>
                 </button>
               </>
             )}
@@ -2151,10 +3307,12 @@ export default function Admin() {
                 <button
                   type="button"
                   className={styles.btnHeaderSave}
+                  disabled={savingSettings}
                   onClick={() => handleSaveSettings('Thiệp Chú rể')}
                 >
                   <Save size={14} />
-                  <span>Lưu thay đổi</span>
+                  <span>Lưu</span>
+                  <span className={styles.hideOnMobile}>thay đổi</span>
                 </button>
               </>
             )}
@@ -2175,10 +3333,12 @@ export default function Admin() {
                 <button
                   type="button"
                   className={styles.btnHeaderSave}
+                  disabled={savingSettings}
                   onClick={() => handleSaveSettings('nội dung chung & Footer')}
                 >
                   <Save size={14} />
-                  <span>Lưu thay đổi</span>
+                  <span>Lưu</span>
+                  <span className={styles.hideOnMobile}>thay đổi</span>
                 </button>
               </>
             )}
@@ -2196,20 +3356,39 @@ export default function Admin() {
                 >
                   🤵 Chú rể ↗
                 </a>
+                {activeTab === 'images' && (
+                  <button
+                    type="button"
+                    className={styles.btnHeaderSave}
+                    disabled={savingSettings}
+                    onClick={() => handleSaveSettings('Hình ảnh & Album cưới')}
+                  >
+                    <Save size={14} />
+                    <span>Lưu</span>
+                    <span className={styles.hideOnMobile}>hình ảnh</span>
+                  </button>
+                )}
               </>
             )}
 
             <button
               type="button"
-              className={styles.notifBtn}
-              title="Đồng bộ dữ liệu mới nhất"
-              onClick={() => {
-                void syncCmsFromServer(true);
-                showToast('✓ Đã đồng bộ dữ liệu mới nhất!');
-              }}
+              className={`${styles.syncTextIndicator} ${
+                syncStatusState === 'synced'
+                  ? styles.syncTextSynced
+                  : syncStatusState === 'syncing'
+                    ? styles.syncTextSyncing
+                    : styles.syncTextUnsynced
+              }`}
+              title="Bấm để kiểm tra & đồng bộ dữ liệu mới nhất"
+              disabled={syncing || savingSettings}
+              onClick={handleSync}
             >
-              <Bell size={16} />
-              {rsvps.length > 0 && <span className={styles.notifDot} />}
+              {syncStatusState === 'syncing'
+                ? '● Đang đồng bộ…'
+                : syncStatusState === 'synced'
+                  ? '● Đã đồng bộ'
+                  : '● Chưa đồng bộ'}
             </button>
 
             <div className={styles.adminProfile}>
@@ -2463,6 +3642,7 @@ export default function Admin() {
                       <button
                         type="button"
                         className={styles.btnGhostDanger}
+                        disabled={savingSettings}
                         onClick={handleResetAllSettings}
                       >
                         <RotateCcw size={14} />
@@ -2472,10 +3652,496 @@ export default function Admin() {
                       <button
                         type="button"
                         className={styles.btnPrimary}
+                        disabled={savingSettings}
                         onClick={() => handleSaveSettings('nội dung chung & Footer')}
                       >
                         <Save size={15} />
                         <span>Lưu nội dung chung &amp; Footer</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Auxiliary UI Content & Theme Editor (Stored in Neon Database) */}
+                  <div
+                    data-preview-section={auxSectionTab === 'theme' ? 'hero' : auxSectionTab}
+                    className={styles.panelCard}
+                  >
+                    <div className={styles.panelHeaderFlex}>
+                      <div>
+                        <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                          Nội dung phụ &amp; Giao diện các phần ({sharedEditLang.toUpperCase()})
+                        </h3>
+                        <p className={styles.panelHint}>
+                          Chỉnh sửa nhãn nút bấm, tiêu đề phụ, phong bì, form RSVP và bảng màu hiển thị trên thiệp.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className={styles.auxSubTabs}>
+                      {[
+                        { id: 'rsvp', label: 'Phiếu RSVP' },
+                        { id: 'envelope', label: 'Phong bì & Mở đầu' },
+                        { id: 'countdown', label: 'Đếm ngược' },
+                        { id: 'invitation', label: 'Nhãn Thiệp chính' },
+                        { id: 'schedule', label: 'Lịch trình & Địa điểm' },
+                        { id: 'gallery', label: 'Album & Liên hệ' },
+                        { id: 'theme', label: 'Màu sắc & Tác giả' },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          className={`${styles.sectionJumpPill} ${
+                            auxSectionTab === tab.id ? styles.sectionJumpPillActive : ''
+                          }`}
+                          onClick={() => {
+                            setAuxSectionTab(tab.id);
+                            const previewSec =
+                              tab.id === 'envelope' || tab.id === 'theme' ? 'hero' : tab.id;
+                            setDashActiveSection(previewSec);
+                            postToIframe(dashIframeRef.current, {
+                              type: 'WEDDING_CMS_SYNC_SCROLL',
+                              sectionId: previewSec,
+                              progress: 0,
+                            });
+                          }}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {auxSectionTab === 'rsvp' && (
+                      <div className={styles.fieldGrid2}>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề phiếu RSVP</label>
+                          <input
+                            type="text"
+                            data-preview-focus="rsvp"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.rsvp?.formTitle || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'rsvp', 'formTitle', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Câu hỏi nhóm khách mời</label>
+                          <input
+                            type="text"
+                            data-preview-focus="rsvp"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.rsvp?.sideLabel || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'rsvp', 'sideLabel', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn ô Họ và Tên</label>
+                          <input
+                            type="text"
+                            data-preview-focus="rsvp"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.rsvp?.nameLabel || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'rsvp', 'nameLabel', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Gợi ý ô Họ và Tên</label>
+                          <input
+                            type="text"
+                            data-preview-focus="rsvp"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.rsvp?.namePlaceholder || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'rsvp', 'namePlaceholder', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn ô Lời chúc</label>
+                          <input
+                            type="text"
+                            data-preview-focus="rsvp"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.rsvp?.messageLabel || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'rsvp', 'messageLabel', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nút Gửi xác nhận</label>
+                          <input
+                            type="text"
+                            data-preview-focus="rsvp"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.rsvp?.submitBtn || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'rsvp', 'submitBtn', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {auxSectionTab === 'envelope' && (
+                      <div className={styles.fieldGrid2}>
+                        <div className={styles.fieldGroup}>
+                          <label>Lời chào trên phong bì</label>
+                          <input
+                            type="text"
+                            data-preview-focus="hero"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.envelope?.salutation || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'envelope', 'salutation', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn hướng dẫn mở con dấu</label>
+                          <input
+                            type="text"
+                            data-preview-focus="hero"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.envelope?.tapToOpen || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'envelope', 'tapToOpen', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Dòng chữ nhỏ trên Bìa mở đầu (Save the Date)</label>
+                          <input
+                            type="text"
+                            data-preview-focus="hero"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.hero?.subtitle || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'hero', 'subtitle', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Khách mặc định (khi không có tên riêng)</label>
+                          <input
+                            type="text"
+                            data-preview-focus="hero"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.envelope?.defaultGuest || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'envelope', 'defaultGuest', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {auxSectionTab === 'countdown' && (
+                      <div className={styles.fieldGrid2}>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn Ngày</label>
+                          <input
+                            type="text"
+                            data-preview-focus="countdown"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.countdown?.days || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'countdown', 'days', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn Giờ</label>
+                          <input
+                            type="text"
+                            data-preview-focus="countdown"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.countdown?.hours || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'countdown', 'hours', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn Phút</label>
+                          <input
+                            type="text"
+                            data-preview-focus="countdown"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.countdown?.minutes || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'countdown', 'minutes', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn Giây</label>
+                          <input
+                            type="text"
+                            data-preview-focus="countdown"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.countdown?.seconds || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'countdown', 'seconds', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {auxSectionTab === 'invitation' && (
+                      <div className={styles.fieldGrid2}>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề cột Nhà Gái</label>
+                          <input
+                            type="text"
+                            data-preview-focus="invitation"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.formal?.brideSideTitle || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'formal', 'brideSideTitle', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề cột Nhà Trai</label>
+                          <input
+                            type="text"
+                            data-preview-focus="invitation"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.formal?.groomSideTitle || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'formal', 'groomSideTitle', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn &ldquo;Tổ chức tại&rdquo;</label>
+                          <input
+                            type="text"
+                            data-preview-focus="invitation"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.formal?.venueIntro || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'formal', 'venueIntro', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nút Chỉ đường trên thiệp chính</label>
+                          <input
+                            type="text"
+                            data-preview-focus="invitation"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.formal?.directionsBtn || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'formal', 'directionsBtn', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {auxSectionTab === 'schedule' && (
+                      <div className={styles.fieldGrid2}>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề Lịch trình — Từ trên</label>
+                          <input
+                            type="text"
+                            data-preview-focus="schedule"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.schedule?.headingTop || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'schedule', 'headingTop', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề Lịch trình — Từ dưới</label>
+                          <input
+                            type="text"
+                            data-preview-focus="schedule"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.schedule?.headingBottom || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'schedule', 'headingBottom', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề mục Địa điểm</label>
+                          <input
+                            type="text"
+                            data-preview-focus="venue"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.venue?.heading || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'venue', 'heading', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nhãn đang tải bản đồ</label>
+                          <input
+                            type="text"
+                            data-preview-focus="venue"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.venue?.mapLoading || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'venue', 'mapLoading', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {auxSectionTab === 'gallery' && (
+                      <div className={styles.fieldGrid2}>
+                        <div className={styles.fieldGroup}>
+                          <label>Tiêu đề Album ảnh cưới</label>
+                          <input
+                            type="text"
+                            data-preview-focus="gallery"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.gallery?.title || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'gallery', 'title', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Dòng mô tả Album (Cô dâu)</label>
+                          <input
+                            type="text"
+                            data-preview-focus="gallery"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.gallery?.brideIntro || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'gallery', 'brideIntro', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Dòng mô tả Album (Chú rể)</label>
+                          <input
+                            type="text"
+                            data-preview-focus="gallery"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.gallery?.groomIntro || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'gallery', 'groomIntro', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Mô tả chia sẻ link Zalo/FB (Thiệp Cô dâu)</label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.seo?.brideDescription || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'seo', 'brideDescription', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Mô tả chia sẻ link Zalo/FB (Thiệp Chú rể)</label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.seo?.groomDescription || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'seo', 'groomDescription', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nút Gọi điện nhanh (nổi dưới màn hình)</label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.quickActions?.callBtn || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'quickActions', 'callBtn', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Nút Chỉ đường nhanh (nổi dưới màn hình)</label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            value={draft?.auxiliary?.[sharedEditLang]?.quickActions?.directionsBtn || ''}
+                            onChange={(e) =>
+                              updateAuxiliaryField(sharedEditLang, 'quickActions', 'directionsBtn', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {auxSectionTab === 'theme' && (
+                      <div className={styles.fieldGrid2}>
+                        {[
+                          { key: 'ivory', label: 'Màu nền giấy chính (Ivory)' },
+                          { key: 'pearl', label: 'Màu ngọc trai sáng (Pearl)' },
+                          { key: 'champagne', label: 'Màu viền Champagne' },
+                          { key: 'navy', label: 'Màu chữ chính (Plum Navy)' },
+                        ].map((c) => (
+                          <div key={c.key} className={styles.fieldGroup}>
+                            <label>{c.label}</label>
+                            <div className={styles.colorFieldRow}>
+                              <input
+                                type="color"
+                                className={styles.colorSwatchInput}
+                                value={draft?.theme?.[c.key] || '#E8E1E8'}
+                                onChange={(e) => updateThemeField(c.key, e.target.value)}
+                              />
+                              <input
+                                type="text"
+                                className={styles.textInput}
+                                value={draft?.theme?.[c.key] || ''}
+                                onChange={(e) => updateThemeField(c.key, e.target.value)}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                        <div className={styles.fieldGroup}>
+                          <label>Tên tác giả cuối trang (Powered by)</label>
+                          <input
+                            type="text"
+                            data-preview-focus="footer"
+                            className={styles.textInput}
+                            value={draft?.theme?.creditLabel || ''}
+                            onChange={(e) => updateThemeField('creditLabel', e.target.value)}
+                          />
+                        </div>
+                        <div className={styles.fieldGroup}>
+                          <label>Liên kết tác giả cuối trang</label>
+                          <input
+                            type="text"
+                            data-preview-focus="footer"
+                            className={styles.textInput}
+                            value={draft?.theme?.creditUrl || ''}
+                            onChange={(e) => updateThemeField('creditUrl', e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className={styles.panelFooterRight}>
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        disabled={savingSettings}
+                        onClick={() => handleSaveSettings('nội dung phụ & giao diện')}
+                      >
+                        <Save size={15} />
+                        <span>Lưu nội dung phụ &amp; giao diện</span>
                       </button>
                     </div>
                   </div>
@@ -2511,7 +4177,7 @@ export default function Admin() {
                           className={`${styles.iconToggle} ${
                             previewDevice === 'mobile' ? styles.iconToggleActive : ''
                           }`}
-                          title="Điện thoại"
+                          title="Điện thoại (390 × 844)"
                           onClick={() => setPreviewDevice('mobile')}
                         >
                           <Smartphone size={13} />
@@ -2519,9 +4185,19 @@ export default function Admin() {
                         <button
                           type="button"
                           className={`${styles.iconToggle} ${
+                            previewDevice === 'tablet' ? styles.iconToggleActive : ''
+                          }`}
+                          title="Tablet / iPad (820 × 1180)"
+                          onClick={() => setPreviewDevice('tablet')}
+                        >
+                          <Tablet size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.iconToggle} ${
                             previewDevice === 'desktop' ? styles.iconToggleActive : ''
                           }`}
-                          title="Máy tính"
+                          title="Máy tính (1440 × 860)"
                           onClick={() => setPreviewDevice('desktop')}
                         >
                           <Monitor size={13} />
@@ -2558,6 +4234,431 @@ export default function Admin() {
               ═══════════════════════════════════════════════════ */}
           {activeTab === 'bride' && renderSideStudio('bride')}
           {activeTab === 'groom' && renderSideStudio('groom')}
+
+          {/* ═══════════════════════════════════════════════════
+              3B. HÌNH ẢNH & ALBUM CƯỚI TRÊN NEON DATABASE
+              ═══════════════════════════════════════════════════ */}
+          {activeTab === 'images' && (
+            <div className={styles.sectionStack}>
+              {/* Block 1: 21 Theme, Portrait & Decorative Media Slots */}
+              <div className={styles.panelCard}>
+                <div className={styles.panelHeaderFlex}>
+                  <div>
+                    <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                      Hình ảnh chính &amp; Chất liệu giao diện trên Thiệp
+                    </h3>
+                    <p className={styles.panelHint}>
+                      Dán đường dẫn ảnh hoặc tải ảnh trực tiếp từ máy tính / điện thoại lên hệ thống.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    disabled={savingSettings}
+                    onClick={() => handleSaveSettings('Hình ảnh giao diện & Album')}
+                  >
+                    <Save size={14} />
+                    <span>Lưu toàn bộ Hình ảnh</span>
+                  </button>
+                </div>
+
+                <div className={styles.catFilterPills} style={{ marginBottom: 12 }}>
+                  {[
+                    { id: 'all', label: 'Tất cả vị trí' },
+                    { id: 'portrait', label: 'Chân dung & Ảnh chính' },
+                    { id: 'hero', label: 'Bìa mở đầu' },
+                    { id: 'envelope', label: 'Phong bì & Con dấu' },
+                    { id: 'scratch', label: 'Khung ảnh cào' },
+                    { id: 'schedule', label: 'Lịch trình' },
+                    { id: 'venue', label: 'Địa điểm' },
+                    { id: 'footer', label: 'Chân trang' },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      className={`${styles.catPill} ${
+                        mediaCatFilter === cat.id ? styles.catPillActive : ''
+                      }`}
+                      onClick={() => setMediaCatFilter(cat.id)}
+                    >
+                      <span>{cat.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className={styles.mediaGrid}>
+                  {Object.entries(DEFAULT_MEDIA_SLOTS)
+                    .filter(([, defSlot]) =>
+                      mediaCatFilter === 'all' ? true : defSlot.category === mediaCatFilter
+                    )
+                    .map(([slotKey, defSlot]) => {
+                      const slot = { ...defSlot, ...(draft?.media?.[slotKey] || {}) };
+                      const isDataImg = String(slot.src || '').startsWith('data:image/');
+                      return (
+                        <div key={slotKey} className={styles.mediaSlotCard}>
+                          <div className={styles.mediaSlotTop}>
+                            <div className={styles.mediaThumbBox}>
+                              <img
+                                src={slot.src}
+                                alt={slot.label}
+                                style={{ objectPosition: slot.position || '50% 50%' }}
+                                loading="lazy"
+                              />
+                            </div>
+                            <div className={styles.mediaSlotMeta}>
+                              <h4 className={styles.mediaSlotTitle}>{slot.label}</h4>
+                              <span className={styles.mediaSlotKey}>{slotKey}</span>
+                            </div>
+                          </div>
+
+                          <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                            <label>Đường dẫn ảnh</label>
+                            <input
+                              type="text"
+                              className={styles.textInput}
+                              value={isDataImg ? '[Ảnh đã tải trực tiếp từ máy]' : slot.src || ''}
+                              readOnly={isDataImg}
+                              placeholder="/photos/tuan-0992.webp hoặc https://..."
+                              onChange={(e) => updateMediaSlot(slotKey, { src: e.target.value })}
+                            />
+                          </div>
+
+                          {(slot.category === 'portrait' || slot.category === 'scratch' || slotKey === 'hero_main') && (
+                            <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                              <label>Tâm khung hình (object-position, VD: 48% 42%)</label>
+                              <input
+                                type="text"
+                                className={styles.textInput}
+                                value={slot.position || ''}
+                                onChange={(e) =>
+                                  updateMediaSlot(slotKey, { position: e.target.value })
+                                }
+                              />
+                            </div>
+                          )}
+
+                          <div className={styles.mediaSlotBtnRow}>
+                            <label className={styles.uploadFileLabel}>
+                              <Upload size={13} />
+                              <span>Tải ảnh từ máy</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className={styles.hiddenFileInput}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void handleUploadMediaSlot(slotKey, f);
+                                }}
+                              />
+                            </label>
+                            {slot.src !== defSlot.src && (
+                              <button
+                                type="button"
+                                className={styles.btnSmallOutline}
+                                onClick={() => resetMediaSlot(slotKey)}
+                              >
+                                <RotateCcw size={12} />
+                                <span>Ảnh gốc</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Block 2: All 40 Wedding Album Photos & Cameo Slideshow */}
+              <div className={styles.panelCard}>
+                <div className={styles.panelHeaderFlex}>
+                  <div>
+                    <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                      Album Ảnh Cưới &amp; Slideshow Khung Ảnh Cào ({(draft?.gallery || []).length} ảnh)
+                    </h3>
+                    <p className={styles.panelHint}>
+                      Chỉnh sửa tiêu đề theo ngôn ngữ, bật/tắt hiển thị hoặc thêm ảnh mới vào Album cưới.
+                    </p>
+                  </div>
+
+                  <div className={styles.rsvpOptionsActions}>
+                    <div className={styles.langPillGroup}>
+                      {LANGUAGE_OPTIONS.map((l) => (
+                        <button
+                          key={l.code}
+                          type="button"
+                          className={`${styles.smallLangPill} ${
+                            galleryEditLang === l.code ? styles.smallLangPillActive : ''
+                          }`}
+                          onClick={() => setGalleryEditLang(l.code)}
+                        >
+                          {l.flag} {l.code.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className={styles.uploadFileLabel}>
+                      <Plus size={13} />
+                      <span>Tải ảnh mới vào Album</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className={styles.hiddenFileInput}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void handleAddGalleryPhoto(f);
+                        }}
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      className={styles.btnSmallOutline}
+                      onClick={() => void handleAddGalleryPhoto(null)}
+                    >
+                      <Plus size={13} />
+                      <span>Thêm bằng URL</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className={styles.catFilterPills} style={{ marginBottom: 12 }}>
+                  {[
+                    { id: 'all', label: 'Tất cả Album', count: (draft?.gallery || []).length },
+                    {
+                      id: 'grand-hall',
+                      label: 'Sảnh Hoàng Gia',
+                      count: (draft?.gallery || []).filter((p) => p.category === 'grand-hall').length,
+                    },
+                    {
+                      id: 'street-heritage',
+                      label: 'Phố Cổ & Di Sản',
+                      count: (draft?.gallery || []).filter((p) => p.category === 'street-heritage').length,
+                    },
+                    {
+                      id: 'traditional',
+                      label: 'Áo Dài Truyền Thống',
+                      count: (draft?.gallery || []).filter((p) => p.category === 'traditional').length,
+                    },
+                    {
+                      id: 'artistic',
+                      label: 'Nghệ Thuật',
+                      count: (draft?.gallery || []).filter((p) => p.category === 'artistic').length,
+                    },
+                  ].map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      className={`${styles.catPill} ${
+                        galleryCatFilter === cat.id ? styles.catPillActive : ''
+                      }`}
+                      onClick={() => setGalleryCatFilter(cat.id)}
+                    >
+                      <span>{cat.label}</span>
+                      <span className={styles.catPillCount}>{cat.count}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className={styles.galleryAdminGrid}>
+                  {(draft?.gallery || [])
+                    .filter((item) =>
+                      galleryCatFilter === 'all' ? true : item.category === galleryCatFilter
+                    )
+                    .map((photo, idx) => {
+                      const isPhotoActive = photo.active !== false;
+                      const isDataPhoto = String(photo.src || '').startsWith('data:image/');
+                      const locTitle =
+                        galleryEditLang === 'vi'
+                          ? photo.title || ''
+                          : photo.i18n?.[galleryEditLang]?.title || '';
+                      const locCaption =
+                        galleryEditLang === 'vi'
+                          ? photo.caption || ''
+                          : photo.i18n?.[galleryEditLang]?.caption || '';
+
+                      return (
+                        <div
+                          key={photo.id}
+                          className={`${styles.galleryAdminCard} ${
+                            !isPhotoActive ? styles.galleryAdminCardInactive : ''
+                          }`}
+                        >
+                          <div className={styles.galleryAdminPreview}>
+                            <img
+                              src={photo.thumbnail || photo.src}
+                              alt={photo.title || `Ảnh #${photo.id}`}
+                              style={{ objectPosition: photo.position || '50% 28%' }}
+                              loading="lazy"
+                            />
+                            <span className={styles.galleryAdminBadge}>#{idx + 1}</span>
+                          </div>
+
+                          <div className={styles.galleryAdminToggles}>
+                            <label className={styles.rsvpOptionCheckLabel}>
+                              <input
+                                type="checkbox"
+                                checked={isPhotoActive}
+                                onChange={(e) =>
+                                  updateGalleryPhoto(photo.id, { active: e.target.checked }, 'vi')
+                                }
+                              />
+                              <span>Hiện Album</span>
+                            </label>
+
+                            <label className={styles.rsvpOptionCheckLabel}>
+                              <input
+                                type="checkbox"
+                                checked={photo.inCameo !== false}
+                                onChange={(e) =>
+                                  updateGalleryPhoto(photo.id, { inCameo: e.target.checked }, 'vi')
+                                }
+                              />
+                              <span>Ảnh Cào</span>
+                            </label>
+
+                            <div className={styles.rowActions}>
+                              <button
+                                type="button"
+                                className={styles.tableIconBtn}
+                                title="Đưa lên trước"
+                                onClick={() => moveGalleryPhoto(photo.id, -1)}
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                className={styles.tableIconBtn}
+                                title="Đưa xuống sau"
+                                onClick={() => moveGalleryPhoto(photo.id, 1)}
+                              >
+                                ↓
+                              </button>
+                              <button
+                                type="button"
+                                className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
+                                title="Xoá ảnh này khỏi Album"
+                                onClick={() => removeGalleryPhoto(photo.id)}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                            <label>Tiêu đề ({galleryEditLang.toUpperCase()})</label>
+                            <input
+                              type="text"
+                              className={styles.textInput}
+                              value={locTitle}
+                              onChange={(e) =>
+                                updateGalleryPhoto(
+                                  photo.id,
+                                  { title: e.target.value },
+                                  galleryEditLang
+                                )
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                            <label>Chú thích ({galleryEditLang.toUpperCase()})</label>
+                            <input
+                              type="text"
+                              className={styles.textInput}
+                              value={locCaption}
+                              onChange={(e) =>
+                                updateGalleryPhoto(
+                                  photo.id,
+                                  { caption: e.target.value },
+                                  galleryEditLang
+                                )
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.fieldGrid2}>
+                            <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                              <label>Nhóm ảnh</label>
+                              <select
+                                className={styles.textInput}
+                                value={photo.category || 'grand-hall'}
+                                onChange={(e) =>
+                                  updateGalleryPhoto(photo.id, { category: e.target.value }, 'vi')
+                                }
+                              >
+                                <option value="grand-hall">Sảnh Hoàng Gia</option>
+                                <option value="street-heritage">Phố Cổ &amp; Di Sản</option>
+                                <option value="traditional">Áo Dài Truyền Thống</option>
+                                <option value="artistic">Nghệ Thuật</option>
+                              </select>
+                            </div>
+                            <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                              <label>Tâm ảnh</label>
+                              <input
+                                type="text"
+                                className={styles.textInput}
+                                value={photo.position || '50% 28%'}
+                                onChange={(e) =>
+                                  updateGalleryPhoto(photo.id, { position: e.target.value }, 'vi')
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                            <label>Nguồn ảnh</label>
+                            <input
+                              type="text"
+                              className={styles.textInput}
+                              value={isDataPhoto ? '[Ảnh đã tải trực tiếp từ máy]' : photo.src || ''}
+                              readOnly={isDataPhoto}
+                              onChange={(e) =>
+                                updateGalleryPhoto(
+                                  photo.id,
+                                  { src: e.target.value, fullSrc: '', thumbnail: '' },
+                                  'vi'
+                                )
+                              }
+                            />
+                          </div>
+
+                          <div className={styles.mediaSlotBtnRow}>
+                            <label className={styles.uploadFileLabel}>
+                              <Upload size={12} />
+                              <span>Đổi ảnh từ máy</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className={styles.hiddenFileInput}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = '';
+                                  if (f) void handleUploadGalleryPhoto(photo.id, f);
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+
+                <div className={styles.panelFooterRight} style={{ marginTop: 14 }}>
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    disabled={savingSettings}
+                    onClick={() => handleSaveSettings('Hình ảnh & Album cưới')}
+                  >
+                    <Save size={15} />
+                    <span>Lưu toàn bộ Hình ảnh &amp; Album</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* ═══════════════════════════════════════════════════
               4. NHẠC NỀN (DEFAULT MUSIC & 285-TRACK LIBRARY)
@@ -2691,93 +4792,130 @@ export default function Admin() {
                   ))}
                 </div>
 
-                <div className={styles.tableWrap}>
-                  <table className={styles.dataTable}>
-                    <thead>
-                      <tr>
-                        <th style={{ width: 56 }}>#</th>
-                        <th>Tên bài hát &amp; Nghệ sĩ</th>
-                        <th>Quốc gia / Phân loại</th>
-                        <th style={{ width: 86 }}>Thời lượng</th>
-                        <th style={{ width: 280 }}>Thao tác đặt mặc định</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredPlaylist.map((song, idx) => {
-                        const isGlobalDef =
-                          globalDefaultSong?.id === song.id && !brideDefaultSong && !groomDefaultSong;
-                        const isCommonDef = settings?.music?.defaultSongId === song.id;
-                        const isBrideDef = settings?.music?.brideDefaultSongId === song.id;
-                        const isGroomDef = settings?.music?.groomDefaultSongId === song.id;
-                        const isPlayingThis = previewSongId === song.id;
-
-                        return (
-                          <tr key={song.id} className={isCommonDef ? styles.rowHighlight : ''}>
-                            <td>{song.stt || idx + 1}</td>
-                            <td>
-                              <div className={styles.songCellMain}>
-                                <strong>{song.title}</strong>
-                                <span>{song.artist}</span>
-                              </div>
-                            </td>
-                            <td>
-                              <span className={styles.tagBadge}>{song.tag || song.country}</span>
-                            </td>
-                            <td>
-                              <span className={styles.monoBadge}>{song.duration || '1:06'}</span>
-                            </td>
-                            <td>
-                              <div className={styles.rowActions}>
-                                <button
-                                  type="button"
-                                  className={`${styles.actionIconPill} ${
-                                    isPlayingThis ? styles.actionIconPlaying : ''
-                                  }`}
-                                  onClick={(e) => handleTogglePreview(e, song)}
-                                  title="Nghe thử (cao trào ở giây thứ 6)"
-                                >
-                                  {isPlayingThis ? <Pause size={14} /> : <Play size={14} />}
-                                </button>
-
-                                <button
-                                  type="button"
-                                  className={`${styles.miniSetBtn} ${
-                                    isCommonDef || isGlobalDef ? styles.miniSetBtnActive : ''
-                                  }`}
-                                  onClick={() => handleSetDefaultMusic(song.id, 'all')}
-                                >
-                                  <Star size={12} />
-                                  <span>{isCommonDef ? 'Mặc định' : 'Đặt mặc định'}</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  className={`${styles.miniSideBtn} ${
-                                    isBrideDef ? styles.miniSideBtnActive : ''
-                                  }`}
-                                  title="Đặt làm nhạc mặc định riêng cho Thiệp Cô dâu"
-                                  onClick={() => handleSetDefaultMusic(song.id, 'bride')}
-                                >
-                                  👰
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`${styles.miniSideBtn} ${
-                                    isGroomDef ? styles.miniSideBtnActive : ''
-                                  }`}
-                                  title="Đặt làm nhạc mặc định riêng cho Thiệp Chú rể"
-                                  onClick={() => handleSetDefaultMusic(song.id, 'groom')}
-                                >
-                                  🤵
-                                </button>
-                              </div>
-                            </td>
+                {filteredPlaylist.length === 0 ? (
+                  <div className={styles.emptyPrompt}>
+                    Không tìm thấy bài hát phù hợp. Hãy thử từ khoá khác hoặc bấm Đặt lại bộ lọc.
+                  </div>
+                ) : (
+                  <>
+                    <div className={styles.tableWrap}>
+                      <table className={styles.dataTable}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: 56 }}>#</th>
+                            <th>Tên bài hát &amp; Nghệ sĩ</th>
+                            <th>Quốc gia / Phân loại</th>
+                            <th style={{ width: 86 }}>Thời lượng</th>
+                            <th style={{ width: 280 }}>Thao tác đặt mặc định</th>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                        </thead>
+                        <tbody>
+                          {pagedMusicList.map((song, idx) => {
+                            const isGlobalDef =
+                              globalDefaultSong?.id === song.id && !brideDefaultSong && !groomDefaultSong;
+                            const isCommonDef = settings?.music?.defaultSongId === song.id;
+                            const isBrideDef = settings?.music?.brideDefaultSongId === song.id;
+                            const isGroomDef = settings?.music?.groomDefaultSongId === song.id;
+                            const isPlayingThis = previewSongId === song.id;
+                            const rowNum =
+                              song.stt || (safeMusicPage - 1) * musicPageSize + idx + 1;
+
+                            return (
+                              <tr
+                                key={song.id}
+                                style={{ cursor: 'pointer' }}
+                                className={`${isCommonDef ? styles.rowHighlight : ''} ${
+                                  isPlayingThis ? styles.rowPlayingMobile : ''
+                                }`}
+                                onClick={(e) => {
+                                  if (e.target.closest('button')) return;
+                                  handleTogglePreview(null, song);
+                                }}
+                              >
+                                <td data-label="#">{rowNum}</td>
+                                <td data-label="Bài hát">
+                                  <div className={styles.songCellMain}>
+                                    <strong>
+                                      {isPlayingThis && (
+                                        <span className={styles.mobilePlayingInline}>🔊 </span>
+                                      )}
+                                      {song.title}
+                                    </strong>
+                                    <span>{song.artist}</span>
+                                  </div>
+                                </td>
+                                <td data-label="Phân loại">
+                                  <span className={styles.tagBadge}>{song.tag || song.country}</span>
+                                </td>
+                                <td data-label="Thời lượng">
+                                  <span className={styles.monoBadge}>{song.duration || '1:06'}</span>
+                                </td>
+                                <td data-label="Thao tác">
+                                  <div className={styles.rowActions}>
+                                    <button
+                                      type="button"
+                                      className={`${styles.actionIconPill} ${styles.hidePlayBtnMobile} ${
+                                        isPlayingThis ? styles.actionIconPlaying : ''
+                                      }`}
+                                      onClick={(e) => handleTogglePreview(e, song)}
+                                      title="Nghe thử (cao trào ở giây thứ 6)"
+                                    >
+                                      {isPlayingThis ? <Pause size={14} /> : <Play size={14} />}
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      className={`${styles.miniSetBtn} ${
+                                        isCommonDef || isGlobalDef ? styles.miniSetBtnActive : ''
+                                      }`}
+                                      onClick={() => handleSetDefaultMusic(song.id, 'all')}
+                                    >
+                                      <Star size={12} />
+                                      <span>{isCommonDef ? 'Mặc định' : 'Đặt mặc định'}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      className={`${styles.miniSideBtn} ${
+                                        isBrideDef ? styles.miniSideBtnActive : ''
+                                      }`}
+                                      title="Đặt làm nhạc mặc định riêng cho Thiệp Cô dâu"
+                                      onClick={() => handleSetDefaultMusic(song.id, 'bride')}
+                                    >
+                                      👰
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={`${styles.miniSideBtn} ${
+                                        isGroomDef ? styles.miniSideBtnActive : ''
+                                      }`}
+                                      title="Đặt làm nhạc mặc định riêng cho Thiệp Chú rể"
+                                      onClick={() => handleSetDefaultMusic(song.id, 'groom')}
+                                    >
+                                      🤵
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <PaginationBar
+                      totalItems={filteredPlaylist.length}
+                      currentPage={safeMusicPage}
+                      pageSize={musicPageSize}
+                      onPageChange={setMusicPage}
+                      onPageSizeChange={(sz) => {
+                        setMusicPageSize(sz);
+                        setMusicPage(1);
+                      }}
+                      unitLabel="bài hát"
+                    />
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -2924,6 +5062,7 @@ export default function Admin() {
                           target="_blank"
                           rel="noopener noreferrer"
                           className={styles.btnOutline}
+                          onClick={(e) => void handlePreviewNewGuestCard(e)}
                         >
                           <ExternalLink size={14} />
                           <span>Mở xem thử</span>
@@ -2943,11 +5082,17 @@ export default function Admin() {
                     </div>
 
                     <div className={styles.generatedQrBox} ref={qrRef}>
-                      <QRCodeCanvas value={generatedUrl} size={98} level="H" includeMargin />
+                      <QRCodeCanvas
+                        value={generatedUrl}
+                        size={512}
+                        style={{ width: 98, height: 98 }}
+                        level="H"
+                        includeMargin={false}
+                      />
                       <button
                         type="button"
                         className={styles.btnSmallOutline}
-                        onClick={handleDownloadQr}
+                        onClick={() => void handleDownloadQr()}
                       >
                         <Download size={13} />
                         <span>Tải QR</span>
@@ -2960,68 +5105,75 @@ export default function Admin() {
                   </div>
                 )}
 
-                {/* STEP 2 & 3: Inviter & Language */}
-                <div className={styles.fieldGrid2}>
-                  <div className={styles.fieldGroup}>
-                    <label>2. Danh nghĩa người mời ({guestCardSide === 'groom' ? 'Nhà Trai' : 'Nhà Gái'})</label>
-                    <div className={styles.chipWrap}>
-                      {activePresets.map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          className={`${styles.choiceChip} ${
-                            !isCustomInviter && inviter === p ? styles.choiceChipActive : ''
-                          }`}
-                          onClick={() => {
-                            setIsCustomInviter(false);
-                            setInviter(p);
-                          }}
-                        >
-                          {p}
-                        </button>
-                      ))}
+                {/* STEP 2: Inviter (Own Full Row — Auto-Localized with Selected Language) */}
+                <div className={styles.fieldGroup}>
+                  <label>
+                    2. Danh nghĩa người mời ({guestCardSide === 'groom' ? 'Nhà Trai' : 'Nhà Gái'})
+                  </label>
+                  <div className={styles.chipWrap}>
+                    {activePresets.map((p, idx) => (
                       <button
+                        key={`${idx}-${p}`}
                         type="button"
                         className={`${styles.choiceChip} ${
-                          isCustomInviter ? styles.choiceChipActive : ''
+                          !isCustomInviter && activePresetIdx === idx ? styles.choiceChipActive : ''
                         }`}
-                        onClick={() => setIsCustomInviter(true)}
+                        onClick={() => {
+                          setIsCustomInviter(false);
+                          setPresetIdx(idx);
+                        }}
                       >
-                        + Tự nhập...
+                        {p}
                       </button>
-                    </div>
-                    {isCustomInviter && (
-                      <input
-                        type="text"
-                        className={styles.textInput}
-                        style={{ marginTop: 8 }}
-                        placeholder="Nhập tên người mời (ví dụ: Cô Lan, Ba Mẹ...)"
-                        value={customInviter}
-                        onChange={(e) => setCustomInviter(e.target.value)}
-                      />
-                    )}
+                    ))}
+                    <button
+                      type="button"
+                      className={`${styles.choiceChip} ${
+                        isCustomInviter ? styles.choiceChipActive : ''
+                      }`}
+                      onClick={() => setIsCustomInviter(true)}
+                    >
+                      + Tự nhập...
+                    </button>
                   </div>
+                  {isCustomInviter && (
+                    <input
+                      type="text"
+                      className={styles.textInput}
+                      style={{ marginTop: 8 }}
+                      placeholder={
+                        selectedLang === 'zh'
+                          ? 'Ví dụ: 新娘姑姑, 李叔叔阖家...'
+                          : selectedLang === 'en'
+                            ? "e.g. Bride's Aunt, Uncle John..."
+                            : 'Nhập tên người mời (ví dụ: Cô Lan, Ba Mẹ...)'
+                      }
+                      value={customInviter}
+                      onChange={(e) => setCustomInviter(e.target.value)}
+                    />
+                  )}
+                </div>
 
-                  <div className={styles.fieldGroup}>
-                    <label>3. Ngôn ngữ hiển thị thiệp cho khách</label>
-                    <div className={styles.langChoiceRow}>
-                      {LANGUAGE_OPTIONS.map((l) => (
-                        <button
-                          key={l.code}
-                          type="button"
-                          className={`${styles.langOptionBtn} ${
-                            selectedLang === l.code ? styles.langOptionBtnActive : ''
-                          }`}
-                          onClick={() => setSelectedLang(l.code)}
-                        >
-                          <span className={styles.langFlagBig}>{l.flag}</span>
-                          <div>
-                            <strong>{l.name}</strong>
-                            <small>{l.badge}</small>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                {/* STEP 3: Language (Own Full Row — Compact Natural-Width Buttons, Zero Stretching) */}
+                <div className={styles.fieldGroup}>
+                  <label>3. Ngôn ngữ hiển thị thiệp cho khách</label>
+                  <div className={styles.langChoiceRow}>
+                    {LANGUAGE_OPTIONS.map((l) => (
+                      <button
+                        key={l.code}
+                        type="button"
+                        className={`${styles.langOptionBtn} ${
+                          selectedLang === l.code ? styles.langOptionBtnActive : ''
+                        }`}
+                        onClick={() => setSelectedLang(l.code)}
+                      >
+                        <span className={styles.langFlagBig}>{l.flag}</span>
+                        <span className={styles.langOptionText}>
+                          <strong>{l.name}</strong>
+                          <small>{l.badge}</small>
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -3037,11 +5189,18 @@ export default function Admin() {
                         onClick={() => {
                           setMusicCategory('all');
                           setMusicSearch('');
+                          setMusicSort('default');
+                          const songIndex = playlist.findIndex((s) => s.id === selectedSongId);
+                          if (songIndex >= 0) {
+                            setGuestMusicPage(Math.floor(songIndex / guestMusicPageSize) + 1);
+                          }
                           window.requestAnimationFrame(() => {
-                            const el = guestMusicListRef.current?.querySelector(
-                              `[data-song-id="${selectedSongId}"]`
-                            );
-                            el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                            window.requestAnimationFrame(() => {
+                              const el = guestMusicListRef.current?.querySelector(
+                                `[data-song-id="${selectedSongId}"]`
+                              );
+                              el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                            });
                           });
                         }}
                       >
@@ -3121,50 +5280,81 @@ export default function Admin() {
                     </select>
                   </div>
 
-                  {/* Full 285-Track Scrollable Grid (Zero Truncation) */}
+                  {/* Paginated 285-Track Grid (30 / 50 / 70 / 100 per page) */}
                   {filteredPlaylist.length === 0 ? (
                     <div className={styles.emptyPrompt}>
                       Không tìm thấy bài hát phù hợp. Hãy thử từ khoá khác hoặc bấm Đặt lại bộ lọc.
                     </div>
                   ) : (
-                    <div ref={guestMusicListRef} className={styles.compactMusicList}>
-                      {filteredPlaylist.map((song, idx) => {
-                        const isSel = selectedSongId === song.id;
-                        const isPlay = previewSongId === song.id;
-                        const num = song.stt || playlist.indexOf(song) + 1 || idx + 1;
-                        return (
-                          <div
-                            key={song.id}
-                            data-song-id={song.id}
-                            className={`${styles.compactSongItem} ${
-                              isSel ? styles.compactSongItemActive : ''
-                            }`}
-                            onClick={() => setSelectedSongId(song.id)}
-                          >
-                            <span className={styles.compactSongStt}>#{num}</span>
-                            <div className={styles.compactSongMeta}>
-                              <strong>{song.title}</strong>
-                              <span>
-                                {song.artist} • {song.country}
-                              </span>
+                    <>
+                      <div ref={guestMusicListRef} className={styles.compactMusicList}>
+                        {pagedGuestMusicList.map((song, idx) => {
+                          const isSel = selectedSongId === song.id;
+                          const isPlay = previewSongId === song.id;
+                          const num =
+                            song.stt ||
+                            playlist.indexOf(song) + 1 ||
+                            (safeGuestMusicPage - 1) * guestMusicPageSize + idx + 1;
+                          return (
+                            <div
+                              key={song.id}
+                              data-song-id={song.id}
+                              className={`${styles.compactSongItem} ${
+                                isSel ? styles.compactSongItemActive : ''
+                              } ${isPlay ? styles.compactSongItemPlaying : ''}`}
+                              onClick={() => {
+                                setSelectedSongId(song.id);
+                                handleTogglePreview(null, song);
+                              }}
+                            >
+                              <span className={styles.compactSongStt}>#{num}</span>
+                              <div className={styles.compactSongMeta}>
+                                <strong>{song.title}</strong>
+                                <span>
+                                  {song.artist} • {song.country}
+                                </span>
+                              </div>
+                              <div className={styles.compactSongBtns}>
+                                {isPlay && (
+                                  <span className={styles.mobilePlayingPill}>🔊 Đang phát</span>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`${styles.actionIconPill} ${styles.hidePlayBtnMobile} ${
+                                    isPlay ? styles.actionIconPlaying : ''
+                                  }`}
+                                  title="Nghe thử"
+                                  onClick={(e) => handleTogglePreview(e, song)}
+                                >
+                                  {isPlay ? <Pause size={13} /> : <Play size={13} />}
+                                </button>
+                                {isSel && <Check size={15} color="#0f5ec9" />}
+                              </div>
                             </div>
-                            <div className={styles.compactSongBtns}>
-                              <button
-                                type="button"
-                                className={`${styles.actionIconPill} ${
-                                  isPlay ? styles.actionIconPlaying : ''
-                                }`}
-                                title="Nghe thử"
-                                onClick={(e) => handleTogglePreview(e, song)}
-                              >
-                                {isPlay ? <Pause size={13} /> : <Play size={13} />}
-                              </button>
-                              {isSel && <Check size={15} color="#0f5ec9" />}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+
+                      <PaginationBar
+                        totalItems={filteredPlaylist.length}
+                        currentPage={safeGuestMusicPage}
+                        pageSize={guestMusicPageSize}
+                        onPageChange={(nextPage) => {
+                          setGuestMusicPage(nextPage);
+                          if (guestMusicListRef.current) {
+                            guestMusicListRef.current.scrollTop = 0;
+                          }
+                        }}
+                        onPageSizeChange={(sz) => {
+                          setGuestMusicPageSize(sz);
+                          setGuestMusicPage(1);
+                          if (guestMusicListRef.current) {
+                            guestMusicListRef.current.scrollTop = 0;
+                          }
+                        }}
+                        unitLabel="bài hát"
+                      />
+                    </>
                   )}
                 </div>
               </div>
@@ -3184,6 +5374,22 @@ export default function Admin() {
                   </div>
 
                   <div className={styles.tableHeaderControls}>
+                    <button
+                      type="button"
+                      className={styles.btnOutline}
+                      disabled={syncing}
+                      onClick={() => {
+                        setSyncing(true);
+                        void syncInvitations(true)
+                          .then(() => showToast('✓ Đã cập nhật danh sách thiệp mời mới nhất!'))
+                          .catch(() => showToast('Chưa thể làm mới danh sách thiệp. Vui lòng thử lại.'))
+                          .finally(() => setSyncing(false));
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>Làm mới</span>
+                    </button>
+
                     <button
                       type="button"
                       className={styles.btnOutline}
@@ -3207,7 +5413,7 @@ export default function Admin() {
                             idx + 1,
                             x.guestName,
                             guestCardSide === 'groom' ? 'Nhà Trai (24/01)' : 'Nhà Gái (17/01)',
-                            x.inviter,
+                            localizeInviterName(x.inviter, x.lang || 'vi', settings),
                             x.langLabel || x.lang,
                             `${x.songTitle || ''} - ${x.songArtist || ''}`,
                             x.createdDisplay || x.createdAt,
@@ -3228,7 +5434,9 @@ export default function Admin() {
                           const sideLabel =
                             guestCardSide === 'groom' ? 'Khách Chú rể' : 'Khách Cô dâu';
                           if (window.confirm(`Xoá toàn bộ danh sách thiệp đã tạo của ${sideLabel}?`)) {
-                            void clearCreatedInvitations(guestCardSide);
+                            void clearCreatedInvitations(guestCardSide)
+                              .then(() => showToast(`✓ Đã xoá danh sách thiệp của ${sideLabel}!`))
+                              .catch(() => showToast('Chưa thể xoá danh sách thiệp. Vui lòng thử lại.'));
                           }
                         }}
                       >
@@ -3239,22 +5447,58 @@ export default function Admin() {
                   </div>
                 </div>
 
-                <div className={styles.searchInputWrap} style={{ marginBottom: 12 }}>
-                  <Search size={15} className={styles.searchIcon} />
-                  <input
-                    type="text"
-                    className={styles.searchBarInput}
-                    placeholder="Tìm khách mời theo tên, người mời hoặc tên bài hát..."
-                    value={invSearch}
+                <div className={styles.invSearchFilterRow}>
+                  <div className={styles.searchInputWrap} style={{ flex: 1 }}>
+                    <Search size={15} className={styles.searchIcon} />
+                    <input
+                      type="text"
+                      className={styles.searchBarInput}
+                      placeholder="Tìm khách mời theo tên, người mời hoặc tên bài hát..."
+                      value={invSearch}
+                      onChange={(e) => {
+                        setInvSearch(e.target.value);
+                        setInvPage(1);
+                      }}
+                    />
+                    {invSearch && (
+                      <button
+                        type="button"
+                        className={styles.clearInputBtn}
+                        title="Xoá từ khoá"
+                        onClick={() => {
+                          setInvSearch('');
+                          setInvPage(1);
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <select
+                    className={styles.invFilterSelect}
+                    value={invInviterFilter}
+                    aria-label="Lọc theo người mời"
                     onChange={(e) => {
-                      setInvSearch(e.target.value);
+                      setInvInviterFilter(e.target.value);
                       setInvPage(1);
                     }}
-                  />
+                  >
+                    <option value="all">Người mời: Tất cả ({sideInvitations.length})</option>
+                    {inviterFilterOptions.map((opt) => (
+                      <option key={opt.label} value={opt.label}>
+                        {opt.label} ({opt.count})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {pagedInvitations.length === 0 ? (
-                  <div className={styles.emptyPrompt}>Chưa có thiệp mời nào trong danh sách.</div>
+                  <div className={styles.emptyPrompt}>
+                    {sideInvitations.length > 0
+                      ? 'Không tìm thấy thiệp mời phù hợp với bộ lọc đang chọn.'
+                      : 'Chưa có thiệp mời nào trong danh sách.'}
+                  </div>
                 ) : (
                   <>
                     <div className={styles.tableWrap}>
@@ -3268,19 +5512,24 @@ export default function Admin() {
                             <th>Ngôn ngữ</th>
                             <th>Nhạc nền</th>
                             <th>Tạo lúc</th>
-                            <th style={{ width: 124 }}>Thao tác</th>
+                            <th style={{ width: 156 }}>Thao tác</th>
                           </tr>
                         </thead>
                         <tbody>
                           {pagedInvitations.map((item, idx) => {
-                            const rowNum = (safeInvPage - 1) * INV_PAGE_SIZE + idx + 1;
+                            const rowNum = (safeInvPage - 1) * invPageSize + idx + 1;
                             return (
                               <tr key={item.id}>
-                                <td>{rowNum}</td>
-                                <td>
+                                <td data-label="#">{rowNum}</td>
+                                <td data-label="Khách mời">
                                   <strong>{item.guestName}</strong>
+                                  {item.syncedToDb === false && (
+                                    <span style={{ marginLeft: 6, fontSize: '0.68rem', color: '#b45309', fontWeight: 600 }}>
+                                      (Chờ đồng bộ)
+                                    </span>
+                                  )}
                                 </td>
-                                <td>
+                                <td data-label="Bên thiệp">
                                   <span
                                     className={
                                       item.side === 'groom'
@@ -3291,18 +5540,20 @@ export default function Admin() {
                                     {item.side === 'groom' ? '🤵 Nhà Trai' : '👰 Nhà Gái'}
                                   </span>
                                 </td>
-                                <td>{item.inviter}</td>
-                                <td>
+                                <td data-label="Người mời">
+                                  {localizeInviterName(item.inviter, item.lang || 'vi', settings)}
+                                </td>
+                                <td data-label="Ngôn ngữ">
                                   <span className={styles.langBadge}>
                                     <Globe size={12} />
                                     {item.langFlag || '🇻🇳'} {(item.lang || 'vi').toUpperCase()}
                                   </span>
                                 </td>
-                                <td>
+                                <td data-label="Nhạc nền">
                                   <span className={styles.songTruncate}>{item.songTitle}</span>
                                 </td>
-                                <td>{item.createdDisplay || item.createdAt}</td>
-                                <td>
+                                <td data-label="Tạo lúc">{item.createdDisplay || item.createdAt}</td>
+                                <td data-label="Thao tác">
                                   <div className={styles.rowActions}>
                                     <button
                                       type="button"
@@ -3313,6 +5564,14 @@ export default function Admin() {
                                       }
                                     >
                                       <Copy size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={styles.tableIconBtn}
+                                      title="Tải thiệp QR dập nổi HH"
+                                      onClick={() => void handleDownloadRowQrCard(item)}
+                                    >
+                                      <Download size={14} />
                                     </button>
                                     <a
                                       href={item.url}
@@ -3327,7 +5586,11 @@ export default function Admin() {
                                       type="button"
                                       className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
                                       title="Xoá thiệp này"
-                                      onClick={() => void deleteCreatedInvitation(item.id)}
+                                      onClick={() =>
+                                        void deleteCreatedInvitation(item.id)
+                                          .then(() => showToast('✓ Đã xoá thiệp mời!'))
+                                          .catch(() => showToast('Chưa thể xoá thiệp mời. Vui lòng thử lại.'))
+                                      }
                                     >
                                       <Trash2 size={14} />
                                     </button>
@@ -3340,41 +5603,17 @@ export default function Admin() {
                       </table>
                     </div>
 
-                    <div className={styles.paginationFooter}>
-                      <span>
-                        Hiển thị {(safeInvPage - 1) * INV_PAGE_SIZE + 1}–
-                        {Math.min(safeInvPage * INV_PAGE_SIZE, filteredInvitations.length)} /{' '}
-                        {filteredInvitations.length} thiệp
-                      </span>
-                      <div className={styles.pageBtns}>
-                        <button
-                          type="button"
-                          disabled={safeInvPage <= 1}
-                          onClick={() => setInvPage((p) => Math.max(1, p - 1))}
-                        >
-                          ‹
-                        </button>
-                        {Array.from({ length: totalInvPages }, (_, i) => i + 1)
-                          .slice(Math.max(0, safeInvPage - 3), safeInvPage + 2)
-                          .map((num) => (
-                            <button
-                              key={num}
-                              type="button"
-                              className={num === safeInvPage ? styles.pageBtnActive : ''}
-                              onClick={() => setInvPage(num)}
-                            >
-                              {num}
-                            </button>
-                          ))}
-                        <button
-                          type="button"
-                          disabled={safeInvPage >= totalInvPages}
-                          onClick={() => setInvPage((p) => Math.min(totalInvPages, p + 1))}
-                        >
-                          ›
-                        </button>
-                      </div>
-                    </div>
+                    <PaginationBar
+                      totalItems={filteredInvitations.length}
+                      currentPage={safeInvPage}
+                      pageSize={invPageSize}
+                      onPageChange={setInvPage}
+                      onPageSizeChange={(sz) => {
+                        setInvPageSize(sz);
+                        setInvPage(1);
+                      }}
+                      unitLabel="thiệp"
+                    />
                   </>
                 )}
               </div>
@@ -3382,7 +5621,7 @@ export default function Admin() {
           )}
 
           {/* ═══════════════════════════════════════════════════
-              6. XÁC NHẬN THAM DỰ (RSVP — CONFIRMATION ONLY, NO MESSAGE)
+              6. XÁC NHẬN THAM DỰ (RSVP)
               ═══════════════════════════════════════════════════ */}
           {activeTab === 'rsvp' && (
             <div className={styles.sectionStack}>
@@ -3422,9 +5661,9 @@ export default function Admin() {
                     <Sparkles size={19} />
                   </div>
                   <div className={styles.kpiMeta}>
-                    <span className={styles.kpiLabel}>Đồng bộ Make.com</span>
-                    <strong className={styles.kpiValueSmall}>Hoạt động song song</strong>
-                    <span className={styles.kpiSub}>Website không lưu lời chúc khách</span>
+                    <span className={styles.kpiLabel}>Bạn chung</span>
+                    <strong className={styles.kpiValue}>{mutualRsvpCount}</strong>
+                    <span className={styles.kpiSub}>Không gửi sang Make.com</span>
                   </div>
                 </div>
               </div>
@@ -3436,7 +5675,7 @@ export default function Admin() {
                       Danh sách khách xác nhận tham dự ({filteredRsvps.length})
                     </h3>
                     <p className={styles.panelHint}>
-                      Website chỉ lưu trạng thái xác nhận tham dự (không lưu lời chúc); dữ liệu đầy đủ gửi đồng thời qua Make.com.
+                      Phân loại riêng khách Cô dâu, khách Chú rể và Bạn chung của hai bên.
                     </p>
                   </div>
 
@@ -3472,15 +5711,23 @@ export default function Admin() {
                       >
                         🤵 Chú rể ({groomRsvpCount})
                       </button>
+                      <button
+                        type="button"
+                        className={rsvpFilter === 'mutual' ? styles.segActive : ''}
+                        onClick={() => {
+                          setRsvpFilter('mutual');
+                          setRsvpPage(1);
+                        }}
+                      >
+                        🤝 Bạn chung ({mutualRsvpCount})
+                      </button>
                     </div>
 
                     <button
                       type="button"
                       className={styles.btnOutline}
-                      onClick={() => {
-                        void syncCmsFromServer(true);
-                        showToast('✓ Đã làm mới danh sách xác nhận tham dự!');
-                      }}
+                      disabled={rsvpAction}
+                      onClick={() => handleRsvpAction(syncRsvpConfirmations, '✓ Đã làm mới danh sách xác nhận tham dự!')}
                     >
                       <RefreshCw size={14} />
                       <span>Làm mới</span>
@@ -3490,16 +5737,24 @@ export default function Admin() {
                       type="button"
                       className={styles.btnOutline}
                       disabled={filteredRsvps.length === 0}
-                      onClick={() =>
+                      onClick={() => {
+                        const csvFilename =
+                          rsvpFilter === 'bride'
+                            ? 'xac-nhan-tham-du-co-dau.csv'
+                            : rsvpFilter === 'groom'
+                              ? 'xac-nhan-tham-du-chu-re.csv'
+                              : rsvpFilter === 'mutual'
+                                ? 'xac-nhan-tham-du-ban-chung.csv'
+                                : 'danh-sach-xac-nhan-tham-du-tat-ca.csv';
                         downloadCsv(
-                          'danh-sach-xac-nhan-tham-du.csv',
+                          csvFilename,
                           [
                             'STT',
                             'Họ và tên khách',
                             'Thiệp xác nhận',
                             'Khách của',
-                            'Ngôn ngữ',
                             'Trạng thái',
+                            'Lời chúc',
                             'Thời gian xác nhận',
                           ],
                           filteredRsvps.map((r, idx) => [
@@ -3509,27 +5764,52 @@ export default function Admin() {
                               ? 'Nhà Trai (24/01/2027)'
                               : 'Nhà Gái (17/01/2027)',
                             r.side,
-                            (r.language || 'vi').toUpperCase(),
-                            'Đã xác nhận tham dự',
+                            r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự',
+                            r.message,
                             r.dateFormatted || r.submittedAt,
                           ])
-                        )
-                      }
+                        );
+                      }}
                     >
                       <FileSpreadsheet size={14} />
-                      <span>Xuất Excel</span>
+                      <span>
+                        {rsvpFilter === 'bride'
+                          ? 'Xuất Excel (Cô dâu)'
+                          : rsvpFilter === 'groom'
+                            ? 'Xuất Excel (Chú rể)'
+                            : rsvpFilter === 'mutual'
+                              ? 'Xuất Excel (Bạn chung)'
+                              : 'Xuất Excel (Tất cả)'}
+                      </span>
                     </button>
 
-                    {rsvps.length > 0 && (
+                    {filteredRsvps.length > 0 && (
                       <button
                         type="button"
                         className={styles.btnGhostDanger}
+                        disabled={rsvpAction}
                         onClick={() => {
-                          if (
-                            window.confirm('Xoá danh sách xác nhận tham dự đang lọc trên website?')
-                          ) {
-                            void clearRsvpConfirmations(rsvpFilter === 'all' ? '' : rsvpFilter);
-                          }
+                          const groupLabel =
+                            rsvpFilter === 'bride'
+                              ? 'bên Cô dâu'
+                              : rsvpFilter === 'groom'
+                                ? 'bên Chú rể'
+                                : rsvpFilter === 'mutual'
+                                  ? 'nhóm Bạn chung'
+                                  : 'toàn bộ danh sách';
+                          if (!window.confirm(`Xóa xác nhận tham dự của ${groupLabel}?`)) return;
+                          void handleRsvpAction(
+                            async () => {
+                              if (rsvpFilter === 'all') {
+                                await clearRsvpConfirmations('');
+                              } else {
+                                for (const item of filteredRsvps) {
+                                  if (item?.id) await deleteRsvpConfirmation(item.id);
+                                }
+                              }
+                            },
+                            `✓ Đã xóa xác nhận tham dự của ${groupLabel}!`,
+                          );
                         }}
                       >
                         <Trash2 size={14} />
@@ -3543,7 +5823,7 @@ export default function Admin() {
                   <input
                     type="text"
                     className={styles.searchBarInput}
-                    placeholder="Tìm khách xác nhận theo họ tên hoặc bên khách..."
+                    placeholder="Tìm khách xác nhận theo họ tên, bên khách hoặc lời chúc..."
                     value={rsvpSearch}
                     onChange={(e) => {
                       setRsvpSearch(e.target.value);
@@ -3562,26 +5842,26 @@ export default function Admin() {
                       <table className={styles.dataTable}>
                         <thead>
                           <tr>
-                            <th style={{ width: 52 }}>#</th>
-                            <th>Họ và tên khách mời</th>
-                            <th>Thiệp xác nhận</th>
-                            <th>Khách của</th>
-                            <th>Ngôn ngữ</th>
-                            <th>Trạng thái</th>
-                            <th>Thời gian</th>
-                            <th style={{ width: 68 }}>Xoá</th>
+                            <th style={{ width: 48 }}>#</th>
+                            <th className={styles.rsvpNowrapCol}>Họ và tên khách mời</th>
+                            <th className={styles.rsvpNowrapCol}>Thiệp xác nhận</th>
+                            <th className={styles.rsvpNowrapCol}>Khách của</th>
+                            <th className={styles.rsvpNowrapCol}>Trạng thái</th>
+                            <th className={styles.rsvpMessageCol}>Lời chúc</th>
+                            <th className={styles.rsvpNowrapCol}>Thời gian</th>
+                            <th style={{ width: 60 }}>Xoá</th>
                           </tr>
                         </thead>
                         <tbody>
                           {pagedRsvps.map((r, idx) => {
-                            const rowNum = (safeRsvpPage - 1) * RSVP_PAGE_SIZE + idx + 1;
+                            const rowNum = (safeRsvpPage - 1) * rsvpPageSize + idx + 1;
                             return (
                               <tr key={r.id || rowNum}>
-                                <td>{rowNum}</td>
-                                <td>
+                                <td data-label="#">{rowNum}</td>
+                                <td data-label="Họ và tên" className={styles.rsvpNowrapCol}>
                                   <strong>{r.fullName}</strong>
                                 </td>
-                                <td>
+                                <td data-label="Thiệp" className={styles.rsvpNowrapCol}>
                                   <span
                                     className={
                                       r.invitationType === 'groom'
@@ -3594,24 +5874,25 @@ export default function Admin() {
                                       : '👰 Nhà Gái (17.01)'}
                                   </span>
                                 </td>
-                                <td>{r.side}</td>
-                                <td>
-                                  <span className={styles.monoBadge}>
-                                    {(r.language || 'vi').toUpperCase()}
-                                  </span>
-                                </td>
-                                <td>
+                                <td data-label="Khách của" className={styles.rsvpNowrapCol}>{r.side}</td>
+                                <td data-label="Trạng thái" className={styles.rsvpNowrapCol}>
                                   <span className={styles.statusActivePill}>
-                                    ● Đã xác nhận tham dự
+                                    ● {r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự'}
                                   </span>
                                 </td>
-                                <td>{r.dateFormatted || r.submittedAt}</td>
-                                <td>
+                                <td data-label="Lời chúc" className={styles.rsvpMessageCol}>
+                                  {r.message || '—'}
+                                </td>
+                                <td data-label="Thời gian" className={styles.rsvpNowrapCol}>
+                                  {r.dateFormatted || r.submittedAt}
+                                </td>
+                                <td data-label="Xoá">
                                   <button
                                     type="button"
                                     className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
                                     title="Xoá bản ghi xác nhận"
-                                    onClick={() => void deleteRsvpConfirmation(r.id)}
+                                    disabled={rsvpAction}
+                                    onClick={() => handleRsvpAction(() => deleteRsvpConfirmation(r.id), '✓ Đã xóa xác nhận tham dự!')}
                                   >
                                     <Trash2 size={14} />
                                   </button>
@@ -3623,41 +5904,17 @@ export default function Admin() {
                       </table>
                     </div>
 
-                    <div className={styles.paginationFooter}>
-                      <span>
-                        Hiển thị {(safeRsvpPage - 1) * RSVP_PAGE_SIZE + 1}–
-                        {Math.min(safeRsvpPage * RSVP_PAGE_SIZE, filteredRsvps.length)} /{' '}
-                        {filteredRsvps.length} lượt xác nhận
-                      </span>
-                      <div className={styles.pageBtns}>
-                        <button
-                          type="button"
-                          disabled={safeRsvpPage <= 1}
-                          onClick={() => setRsvpPage((p) => Math.max(1, p - 1))}
-                        >
-                          ‹
-                        </button>
-                        {Array.from({ length: totalRsvpPages }, (_, i) => i + 1)
-                          .slice(Math.max(0, safeRsvpPage - 3), safeRsvpPage + 2)
-                          .map((num) => (
-                            <button
-                              key={num}
-                              type="button"
-                              className={num === safeRsvpPage ? styles.pageBtnActive : ''}
-                              onClick={() => setRsvpPage(num)}
-                            >
-                              {num}
-                            </button>
-                          ))}
-                        <button
-                          type="button"
-                          disabled={safeRsvpPage >= totalRsvpPages}
-                          onClick={() => setRsvpPage((p) => Math.min(totalRsvpPages, p + 1))}
-                        >
-                          ›
-                        </button>
-                      </div>
-                    </div>
+                    <PaginationBar
+                      totalItems={filteredRsvps.length}
+                      currentPage={safeRsvpPage}
+                      pageSize={rsvpPageSize}
+                      onPageChange={setRsvpPage}
+                      onPageSizeChange={(sz) => {
+                        setRsvpPageSize(sz);
+                        setRsvpPage(1);
+                      }}
+                      unitLabel="lượt xác nhận"
+                    />
                   </>
                 )}
               </div>
@@ -3666,11 +5923,22 @@ export default function Admin() {
         </main>
       </div>
 
+      {/* Hidden High-DPI QR Generator for Existing Invitation Rows */}
+      <div
+        ref={rowQrWrapRef}
+        style={{ position: 'fixed', left: '-9999px', top: '-9999px', pointerEvents: 'none', opacity: 0 }}
+        aria-hidden="true"
+      >
+        {rowQrTargetUrl && (
+          <QRCodeCanvas value={rowQrTargetUrl} size={512} level="H" includeMargin={false} />
+        )}
+      </div>
+
       {/* Floating Feedback Toast */}
       {toastMessage && (
         <div className={styles.toast} role="status">
-          <Check size={15} />
-          <span>{toastMessage}</span>
+          {!/chưa|không|lỗi|hết hạn/i.test(toastMessage) && <Check size={15} />}
+          <span>{toastMessage.replace(/^✓\s*/, '')}</span>
         </div>
       )}
     </div>

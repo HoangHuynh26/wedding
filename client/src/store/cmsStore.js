@@ -1,27 +1,583 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import axios from 'axios';
 import weddingConfig from '../config/weddingConfig';
+import { clearAdminSession, getAdminAuthorization } from '../services/adminSession';
+import { resolveApiBaseUrl } from '../utils/apiUrl';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 const api = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: resolveApiBaseUrl(),
   headers: { 'Content-Type': 'application/json' },
-  timeout: 6000,
+  timeout: 25000,
 });
 
-const LS_SETTINGS_KEY = 'wedding_cms_settings_v1';
+const LS_SETTINGS_KEY = 'wedding_cms_settings_v2';
+const LEGACY_SETTINGS_KEY = 'wedding_cms_settings_v1';
 const LS_INVITATIONS_KEY = 'wedding_cms_invitations_v1';
 const LS_RSVPS_KEY = 'wedding_cms_rsvps_v1';
 const LEGACY_BRIDE_HISTORY = 'wedding_invitation_links_history';
 const LEGACY_GROOM_HISTORY = 'wedding_invitation_links_history_groom';
+const SETTINGS_REFRESH_INTERVAL = 30_000;
+
+function adminOptions(params = undefined) {
+  return { headers: getAdminAuthorization(), params };
+}
+
+async function adminRequest(request) {
+  try {
+    return await request;
+  } catch (error) {
+    if (error.response?.status === 401) {
+      const authorization =
+        error.config?.headers?.get?.('Authorization') ||
+        error.config?.headers?.Authorization ||
+        error.config?.headers?.authorization;
+      const token = typeof authorization === 'string' && authorization.startsWith('Bearer ')
+        ? authorization.slice(7)
+        : undefined;
+      if (token) clearAdminSession(token);
+    }
+    throw error;
+  }
+}
+
+export const DEFAULT_MEDIA_SLOTS = {
+  formal_photo: {
+    src: weddingConfig.formalPhoto || '/photos/tuan-0992.webp',
+    position: weddingConfig.formalPhotoPosition || '48% 42%',
+    alt: 'Thu Hiền & Đình Huy trên cầu thang hoàng gia',
+    label: 'Ảnh cưới chính trên Thiệp Mời (Formal Card)',
+    category: 'portrait',
+  },
+  couple_photo: {
+    src: weddingConfig.couplePhoto || '/photos/tuan-1515.webp',
+    position: '48% 8%',
+    alt: 'Khoảnh khắc chung đôi Thu Hiền & Đình Huy',
+    label: 'Ảnh mở màn khung Cào Nhẹ Mở Ảnh Cưới (Cameo Portrait)',
+    category: 'scratch',
+  },
+  hero_main: {
+    src: weddingConfig.hero?.photo || '/photos/tuan-0923.webp',
+    position: weddingConfig.hero?.desktopPosition || '48% 38%',
+    alt: 'Đình Huy và Thu Hiền hạnh phúc tay trong tay',
+    label: 'Ảnh đại diện chia sẻ liên kết & Hero (OG / Hero Photo)',
+    category: 'hero',
+  },
+  bride_avatar: {
+    src: weddingConfig.bride?.avatar || '/bride.webp',
+    position: '50% 25%',
+    alt: 'Cô dâu Nguyễn Thị Thu Hiền',
+    label: 'Ảnh đại diện Cô dâu (Liên hệ nhanh)',
+    category: 'portrait',
+  },
+  groom_avatar: {
+    src: weddingConfig.groom?.avatar || '/groom.webp',
+    position: '50% 25%',
+    alt: 'Chú rể Trần Lê Đình Huy',
+    label: 'Ảnh đại diện Chú rể (Liên hệ nhanh)',
+    category: 'portrait',
+  },
+  hero_card_bg: {
+    src: '/mauve-theme/embossed-rose-card.webp?v=7',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền giấy hoa hồng dập nổi Bìa Mở Đầu (Điện thoại)',
+    category: 'hero',
+  },
+  hero_card_bg_tablet: {
+    src: '/mauve-theme/embossed-rose-card-tablet.webp?v=6',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền giấy hoa hồng dập nổi Bìa Mở Đầu (Tablet)',
+    category: 'hero',
+  },
+  hero_card_bg_wide: {
+    src: '/mauve-theme/embossed-rose-card-wide.webp?v=6',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền giấy hoa hồng dập nổi Bìa Mở Đầu (Máy tính)',
+    category: 'hero',
+  },
+  envelope_pocket: {
+    src: '/mauve-theme/petal-envelope.webp?v=4',
+    position: '50% 50%',
+    alt: '',
+    label: 'Thân dưới phong bì cánh hoa (Điện thoại)',
+    category: 'envelope',
+  },
+  envelope_pocket_wide: {
+    src: '/mauve-theme/petal-envelope-wide.webp?v=4',
+    position: '50% 50%',
+    alt: '',
+    label: 'Thân dưới phong bì cánh hoa (Máy tính)',
+    category: 'envelope',
+  },
+  envelope_flap: {
+    src: '/mauve-theme/petal-flap-top.webp?v=4',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nắp trên phong bì cánh hoa (Điện thoại)',
+    category: 'envelope',
+  },
+  envelope_flap_wide: {
+    src: '/mauve-theme/petal-flap-top-wide.webp?v=4',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nắp trên phong bì cánh hoa (Máy tính)',
+    category: 'envelope',
+  },
+  wax_seal: {
+    src: '/mauve-theme/wax-seal-hh.webp?v=4',
+    position: '50% 50%',
+    alt: 'Con dấu sáp HH',
+    label: 'Con dấu sáp HH niêm phong phong bì & phiếu RSVP',
+    category: 'envelope',
+  },
+  mother_of_pearl_bg: {
+    src: '/mauve-theme/mother-of-pearl.webp',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền khảm xà cừ ánh ngọc trai (Khung ảnh cào & RSVP)',
+    category: 'scratch',
+  },
+  jeweled_frame: {
+    src: '/mauve-theme/jeweled-frame-cutout.webp?v=4',
+    position: '50% 50%',
+    alt: '',
+    label: 'Khung đá pha lê & ngọc trai 3D bao quanh ảnh cào',
+    category: 'scratch',
+  },
+  schedule_paper: {
+    src: '/mauve-theme/schedule-paper.webp',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền giấy mỹ thuật phần Lịch Trình',
+    category: 'schedule',
+  },
+  schedule_velvet: {
+    src: '/mauve-theme/schedule-velvet.webp',
+    position: '50% 50%',
+    alt: '',
+    label: 'Rèm nhung chuyển động mở màn phần Lịch Trình',
+    category: 'schedule',
+  },
+  bride_venue_etching: {
+    src: '/mauve-theme/venue-etching.webp',
+    position: '50% 50%',
+    alt: 'Tư gia Nhà Gái',
+    label: 'Tranh khắc nghệ thuật địa điểm Nhà Gái',
+    category: 'venue',
+  },
+  groom_venue_etching: {
+    src: '/mauve-theme/white-palace-etching.webp',
+    position: '50% 50%',
+    alt: 'Nhà hàng White Palace',
+    label: 'Tranh khắc nghệ thuật địa điểm Nhà Trai (White Palace)',
+    category: 'venue',
+  },
+  footer_velvet_mobile: {
+    src: '/mauve-theme/footer-velvet-mobile.webp',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền rèm nhung Chân trang (Điện thoại)',
+    category: 'footer',
+  },
+  footer_velvet_wide: {
+    src: '/mauve-theme/footer-velvet-wide.webp',
+    position: '50% 50%',
+    alt: '',
+    label: 'Nền rèm nhung Chân trang (Máy tính / Tablet)',
+    category: 'footer',
+  },
+};
+
+export function buildDefaultRsvpSideOptions(side = 'bride') {
+  const brideOpt = {
+    id: 'bride',
+    enabled: true,
+    label: {
+      vi: 'Nhà Gái (Cô Dâu)',
+      en: "Bride's Side",
+      zh: '女方亲友（新娘方）',
+    },
+  };
+  const groomOpt = {
+    id: 'groom',
+    enabled: true,
+    label: {
+      vi: 'Nhà Trai (Chú Rể)',
+      en: "Groom's Side",
+      zh: '男方亲友（新郎方）',
+    },
+  };
+  const mutualOpt = {
+    id: 'mutual',
+    enabled: true,
+    label: {
+      vi: 'Cả hai (Bạn chung)',
+      en: 'Both / Mutual Friends',
+      zh: '双方共同好友',
+    },
+  };
+  return side === 'groom' ? [groomOpt, brideOpt, mutualOpt] : [brideOpt, groomOpt, mutualOpt];
+}
+
+export function buildDefaultAuxiliaryContent() {
+  return {
+    vi: {
+      envelope: {
+        salutation: 'Trân Trọng Kính Mời',
+        defaultGuest: 'Quý Khách Quý',
+        tapToOpen: 'Chạm vào con dấu để mở thiệp',
+        subHeader: 'KÍNH BÁO TIN VUI',
+      },
+      hero: {
+        subtitle: 'Save the Date',
+        scroll: 'Cuộn xuống để khám phá',
+      },
+      countdown: {
+        heading: 'Đếm Ngược',
+        seeYouSoonGuest: 'Hẹn sớm gặp {guest}!',
+        days: 'NGÀY',
+        hours: 'GIỜ',
+        minutes: 'PHÚT',
+        seconds: 'GIÂY',
+      },
+      formal: {
+        brideSideTitle: 'NHÀ GÁI',
+        groomSideTitle: 'NHÀ TRAI',
+        honorTag: 'TRÂN TRỌNG KÍNH MỜI',
+        defaultGuest: 'Quý Khách Quý',
+        venueIntro: 'Tổ chức tại',
+        directionsBtn: 'CHỈ ĐƯỜNG',
+      },
+      scratch: {
+        promptLine1: 'Cào nhẹ để',
+        promptLine2: 'mở ảnh cưới',
+        tapFallback: 'Chạm mở nhanh',
+        brideRevealedCaption: 'Khoảnh khắc chung đôi • Thu Hiền & Đình Huy',
+        groomRevealedCaption: 'Khoảnh khắc chung đôi • Đình Huy & Thu Hiền',
+      },
+      schedule: {
+        headingTop: 'Lịch',
+        headingBottom: 'Trình',
+      },
+      venue: {
+        heading: 'Địa Điểm',
+        mapLoading: 'Đang tải bản đồ...',
+        addressTitle: 'Địa Chỉ Tổ Chức',
+      },
+      gallery: {
+        title: 'Album Ảnh Cưới',
+        brideIntro: 'Những khoảnh khắc đong đầy yêu thương của Thu Hiền & Đình Huy.',
+        groomIntro: 'Những khoảnh khắc đong đầy yêu thương của Đình Huy & Thu Hiền.',
+        expandBtn: 'Phóng To Ảnh',
+        closeLabel: 'Đóng xem ảnh',
+        prevLabel: 'Ảnh trước',
+        nextLabel: 'Ảnh tiếp theo',
+        lightboxSwipeHint: 'Vuốt sang trái hoặc phải để chuyển ảnh',
+        categories: {
+          all: 'Tất Cả',
+          'grand-hall': 'Sảnh Hoàng Gia',
+          'street-heritage': 'Phố Cổ & Di Sản',
+          traditional: 'Lễ Phục Truyền Thống',
+          artistic: 'Nghệ Thuật',
+        },
+      },
+      rsvp: {
+        formTitle: 'Xác Nhận Tham Dự',
+        nameLabel: 'Họ và Tên của bạn *',
+        namePlaceholder: 'Ví dụ: Nguyễn Văn Nam',
+        sideLabel: 'Bạn là khách của ai? *',
+        sideBride: 'Nhà Gái (Cô Dâu)',
+        sideGroom: 'Nhà Trai (Chú Rể)',
+        sideMutual: 'Cả hai (Bạn chung)',
+        messageLabel: 'Gửi lời chúc mừng đến cặp đôi',
+        messagePlaceholder: 'Gửi lời chúc mừng...',
+        submitBtn: 'TÔI SẼ ĐẾN CHUNG VUI',
+        confirming: 'Đang gửi xác nhận...',
+        successHeading: 'RẤT HÂN HẠNH ĐƯỢC ĐÓN TIẾP BẠN!',
+        thankYou: 'Trân trọng cảm ơn,',
+        successMsg: '“Cảm ơn bạn đã xác nhận tham dự. Gia đình rất mong chờ được đón tiếp và chung vui cùng bạn trong ngày trọng đại!”',
+        guestLabel: 'Khách mời:',
+        sideSummary: 'Khách của:',
+        messageSummary: 'Lời chúc:',
+        statusLabel: 'Tình trạng:',
+        statusConfirmed: 'Đã xác nhận tham dự ✓',
+      },
+      quickActions: {
+        callBtn: 'Gọi điện',
+        directionsBtn: 'Chỉ đường',
+        header: 'LIÊN HỆ TRỰC TIẾP',
+        brideLabel: 'Cô Dâu',
+        groomLabel: 'Chú Rể',
+        callBadge: 'Gọi',
+        musicPlay: 'Phát nhạc nền',
+        musicMute: 'Tắt nhạc nền',
+      },
+      seo: {
+        bridePageTitle: 'Lễ Vu Quy | Thu Hiền & Đình Huy • 17.01.2027',
+        groomPageTitle: 'Lễ Thành Hôn | Đình Huy & Thu Hiền • 24.01.2027',
+        brideDescription: 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Vu Quy của chúng mình.',
+        groomDescription: 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Thành Hôn của chúng mình tại Nhà Hàng White Palace.',
+      },
+    },
+    en: {
+      envelope: {
+        salutation: 'Cordially Invited',
+        defaultGuest: 'Distinguished Guest',
+        tapToOpen: 'Tap the seal to open the invitation',
+        subHeader: 'JOYFULLY ANNOUNCING OUR WEDDING',
+      },
+      hero: {
+        subtitle: 'Save the Date',
+        scroll: 'Scroll to explore',
+      },
+      countdown: {
+        heading: 'Countdown',
+        seeYouSoonGuest: 'See you soon, {guest}!',
+        days: 'DAYS',
+        hours: 'HOURS',
+        minutes: 'MINUTES',
+        seconds: 'SECONDS',
+      },
+      formal: {
+        brideSideTitle: "BRIDE'S FAMILY",
+        groomSideTitle: "GROOM'S FAMILY",
+        honorTag: 'CORDIALLY INVITED',
+        defaultGuest: 'Distinguished Guest',
+        venueIntro: 'Held at',
+        directionsBtn: 'GET DIRECTIONS',
+      },
+      scratch: {
+        promptLine1: 'Scratch',
+        promptLine2: 'to reveal',
+        tapFallback: 'Tap to reveal',
+        brideRevealedCaption: 'Cherished Moments • Thu Hien & Dinh Huy',
+        groomRevealedCaption: 'Cherished Moments • Dinh Huy & Thu Hien',
+      },
+      schedule: {
+        headingTop: 'The',
+        headingBottom: 'Day',
+      },
+      venue: {
+        heading: 'Location',
+        mapLoading: 'Loading map...',
+        addressTitle: 'Venue Address',
+      },
+      gallery: {
+        title: 'Wedding Photo Album',
+        brideIntro: 'Cherished moments of Thu Hien & Dinh Huy.',
+        groomIntro: 'Cherished moments of Dinh Huy & Thu Hien.',
+        expandBtn: 'Expand Photo',
+        closeLabel: 'Close photo viewer',
+        prevLabel: 'Previous photo',
+        nextLabel: 'Next photo',
+        lightboxSwipeHint: 'Swipe left or right to browse photos',
+        categories: {
+          all: 'All Photos',
+          'grand-hall': 'Royal Hall',
+          'street-heritage': 'Heritage & Street',
+          traditional: 'Traditional Ao Dai',
+          artistic: 'Artistic Portraits',
+        },
+      },
+      rsvp: {
+        formTitle: 'Confirm Attendance',
+        nameLabel: 'Your Full Name *',
+        namePlaceholder: 'e.g. Emily Johnson / Nguyen Van Nam',
+        sideLabel: 'Whose guest are you? *',
+        sideBride: "Bride's Side",
+        sideGroom: "Groom's Side",
+        sideMutual: 'Both / Mutual Friends',
+        messageLabel: 'Wedding Wish / Message for the Couple',
+        messagePlaceholder: 'Write your wedding wishes here...',
+        submitBtn: "YES, I'LL BE THERE",
+        confirming: 'Submitting confirmation...',
+        successHeading: "WE'RE HONORED TO WELCOME YOU!",
+        thankYou: 'Warmest thanks,',
+        successMsg: '“Thank you for confirming your attendance. Our family looks forward to celebrating this joyful day with you!”',
+        guestLabel: 'Guest:',
+        sideSummary: 'Guest of:',
+        messageSummary: 'Wish:',
+        statusLabel: 'Status:',
+        statusConfirmed: 'Attendance Confirmed ✓',
+      },
+      quickActions: {
+        callBtn: 'Call',
+        directionsBtn: 'Directions',
+        header: 'DIRECT CONTACT',
+        brideLabel: 'Bride',
+        groomLabel: 'Groom',
+        callBadge: 'Call',
+        musicPlay: 'Play background music',
+        musicMute: 'Mute background music',
+      },
+      seo: {
+        bridePageTitle: "Bride's Wedding Invitation | Thu Hien & Dinh Huy • 17.01.2027",
+        groomPageTitle: "Groom's Wedding Invitation | Dinh Huy & Thu Hien • 24.01.2027",
+        brideDescription: "We warmly invite you to our wedding reception, hosted by the bride's family.",
+        groomDescription: 'We warmly invite you to our evening wedding banquet at White Palace.',
+      },
+    },
+    zh: {
+      envelope: {
+        salutation: '诚挚邀请',
+        defaultGuest: '尊贵的宾客',
+        tapToOpen: '轻触火漆印开启请柬',
+        subHeader: '喜结良缘 • 诚挚邀请',
+      },
+      hero: {
+        subtitle: 'Save the Date',
+        scroll: '向下滑动探索',
+      },
+      countdown: {
+        heading: '婚礼倒计时',
+        seeYouSoonGuest: '期待与 {guest} 相见！',
+        days: '天',
+        hours: '时',
+        minutes: '分',
+        seconds: '秒',
+      },
+      formal: {
+        brideSideTitle: '女方家长',
+        groomSideTitle: '男方家长',
+        honorTag: '诚挚敬邀',
+        defaultGuest: '尊贵的宾客',
+        venueIntro: '席设于',
+        directionsBtn: '地图导航',
+      },
+      scratch: {
+        promptLine1: '轻刮开启',
+        promptLine2: '新人合影',
+        tapFallback: '轻触直接揭晓',
+        brideRevealedCaption: '幸福瞬间 · 秋贤 & 廷辉',
+        groomRevealedCaption: '幸福瞬间 · 廷辉 & 秋贤',
+      },
+      schedule: {
+        headingTop: '婚礼',
+        headingBottom: '流程',
+      },
+      venue: {
+        heading: '喜宴地点',
+        mapLoading: '正在加载地图...',
+        addressTitle: '喜宴地址',
+      },
+      gallery: {
+        title: '婚纱纪念相册',
+        brideIntro: '记录秋贤与廷辉充满爱意的美好瞬间。',
+        groomIntro: '记录廷辉与秋贤充满爱意的美好瞬间。',
+        expandBtn: '全屏查看',
+        closeLabel: '关闭图片预览',
+        prevLabel: '上一张照片',
+        nextLabel: '下一张照片',
+        lightboxSwipeHint: '左右滑动切换照片',
+        categories: {
+          all: '全部照片',
+          'grand-hall': '古典殿堂',
+          'street-heritage': '古街与文化遗产',
+          traditional: '越南传统奥黛',
+          artistic: '艺术写真',
+        },
+      },
+      rsvp: {
+        formTitle: '出席回执确认',
+        nameLabel: '您的姓名 *',
+        namePlaceholder: '例如：王伟、李明',
+        sideLabel: '您是哪一方的宾客？*',
+        sideBride: '女方亲友（新娘方）',
+        sideGroom: '男方亲友（新郎方）',
+        sideMutual: '双方共同好友',
+        messageLabel: '送给新人的祝福寄语',
+        messagePlaceholder: '请写下您送给新人的新婚祝福…',
+        submitBtn: '确认出席喜宴',
+        confirming: '正在提交回执...',
+        successHeading: '衷心期待您的莅临！',
+        thankYou: '诚挚感谢，',
+        successMsg: '“感谢您确认出席！我们与家人满怀喜悦，期待在婚礼当天欢迎您的到来！”',
+        guestLabel: '尊贵宾客：',
+        sideSummary: '所属亲友：',
+        messageSummary: '祝福语：',
+        statusLabel: '回执状态：',
+        statusConfirmed: '已确认出席 ✓',
+      },
+      quickActions: {
+        callBtn: '电话联系',
+        directionsBtn: '地图导航',
+        header: '直接联系新人',
+        brideLabel: '新娘',
+        groomLabel: '新郎',
+        callBadge: '拨打',
+        musicPlay: '播放背景音乐',
+        musicMute: '静音背景音乐',
+      },
+      seo: {
+        bridePageTitle: '女方婚礼请柬｜秋贤与廷辉 · 2027.01.17',
+        groomPageTitle: '新婚喜宴请柬｜廷辉与秋贤 · 2027.01.24',
+        brideDescription: '谨以满怀喜悦之心，诚邀您拨冗莅临参加女方婚礼仪式暨喜宴，共证幸福时刻。',
+        groomDescription: '谨以满怀喜悦之心，诚邀您拨冗莅临 White Palace 宴会厅参加我们的新婚晚宴，共证幸福时刻。',
+      },
+    },
+  };
+}
 
 export function buildDefaultCmsSettings() {
+  const defaultGallery = (weddingConfig.gallery || []).map((p, idx) => ({
+    id: p.id,
+    sortOrder: idx + 1,
+    src: p.src,
+    fullSrc: '',
+    thumbnail: p.thumbnail || '',
+    category: p.category || 'grand-hall',
+    position: p.position || '50% 28%',
+    cameoPosition: p.position || '50% 28%',
+    cameoZoom: 1.16,
+    inCameo: true,
+    active: true,
+    title: p.title || '',
+    caption: p.caption || '',
+    i18n: {
+      en: { title: '', caption: '' },
+      zh: { title: '', caption: '' },
+    },
+  }));
+
+  const defaultStory = (weddingConfig.story || []).map((s, idx) => ({
+    sortOrder: idx + 1,
+    year: s.year || '',
+    image: s.image || '',
+    position: s.position || '50% 25%',
+    title: s.title || '',
+    subtitle: s.subtitle || '',
+    description: s.description || '',
+    i18n: {
+      en: { title: '', subtitle: '', description: '' },
+      zh: { title: '', subtitle: '', description: '' },
+    },
+  }));
+
   return {
+    theme: {
+      ivory: weddingConfig.theme?.ivory || '#E8E1E8',
+      champagne: weddingConfig.theme?.champagne || '#D8CDD5',
+      pearl: weddingConfig.theme?.pearl || '#F3EEF3',
+      navy: weddingConfig.theme?.navy || '#453E4B',
+      gold: weddingConfig.theme?.gold || '#8F7E89',
+      slate: weddingConfig.theme?.slate || '#6B7084',
+      monogram: weddingConfig.invitation?.monogram || 'HH',
+      creditLabel: 'Hoàng Huynh',
+      creditUrl: 'https://hoanghuynh-portfolio.netlify.app/',
+    },
     music: {
       defaultSongId: weddingConfig.music?.id || 'young-and-beautiful',
       brideDefaultSongId: '',
       groomDefaultSongId: '',
     },
+    media: Object.fromEntries(
+      Object.entries(DEFAULT_MEDIA_SLOTS).map(([k, v]) => [k, { ...v }])
+    ),
+    gallery: defaultGallery,
+    story: defaultStory,
+    auxiliary: buildDefaultAuxiliaryContent(),
     shared: {
       vi: {
         announcementLine1: 'KÍNH MỜI QUÝ KHÁCH DỰ TIỆC CHUNG\u00A0VUI',
@@ -80,7 +636,11 @@ export function buildDefaultCmsSettings() {
       googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=11.015761%2C106.864617',
       embedMapUrl: 'https://www.google.com/maps?q=11.015761,106.864617&z=16&output=embed',
       venueIntro: 'Tọa lạc tại không gian ấm cúng của gia đình tại Phường Trảng Dài, Thành Phố Đồng Nai, nơi lưu giữ những nụ cười, tiếng chúc phúc và khoảnh khắc thiêng liêng của ngày Lễ Vu Quy.',
+      venueEtching: '/mauve-theme/venue-etching.webp',
+      avatar: '/bride.webp',
+      bio: 'Cô gái dịu dàng, thông minh và tràn đầy năng lượng tích cực, luôn mang lại nụ cười và sự ấm áp cho mọi người.',
       rsvpSubtitle: 'Để gia đình chuẩn bị chu đáo nhất, xin Quý khách vui lòng xác nhận trước ngày 05.01.2027.',
+      rsvpSideOptions: buildDefaultRsvpSideOptions('bride'),
       scheduleItems: [
         {
           time: '10:30 AM',
@@ -197,7 +757,11 @@ export function buildDefaultCmsSettings() {
       googleMapsUrl: 'https://www.google.com/maps/search/?api=1&query=White+Palace+588+Pham+Van+Dong+Thu+Duc+Ho+Chi+Minh',
       embedMapUrl: 'https://www.google.com/maps?q=White+Palace+588+Pham+Van+Dong+Thu+Duc+Ho+Chi+Minh&z=16&output=embed',
       venueIntro: 'Tọa lạc tại không gian sảnh tiệc sang trọng bậc nhất của Nhà hàng Tiệc Cưới White Palace, nơi lưu giữ những nụ cười, tiếng chúc phúc và khoảnh khắc thiêng liêng của đêm tiệc Lễ Thành Hôn.',
+      venueEtching: '/mauve-theme/white-palace-etching.webp',
+      avatar: '/groom.webp',
+      bio: 'Một chàng trai chân thành, ấm áp và luôn trân trọng từng khoảnh khắc bình yên bên gia đình và người thương.',
       rsvpSubtitle: 'Để gia đình chuẩn bị chu đáo nhất cho buổi tiệc tối tại Nhà Hàng White Palace, xin Quý khách vui lòng xác nhận trước ngày 10.01.2027.',
+      rsvpSideOptions: buildDefaultRsvpSideOptions('groom'),
       scheduleItems: [
         {
           time: '17:30 PM',
@@ -279,20 +843,111 @@ export function buildDefaultCmsSettings() {
   };
 }
 
+function scheduleTimeKey(value) {
+  const time = String(value ?? '').trim();
+  const match = time.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return time;
+  let hour = Number(match[1]);
+  if (hour <= 12 && /am|pm|上午|下午/i.test(time)) {
+    hour = (hour % 12) + (/pm|下午/i.test(time) ? 12 : 0);
+  }
+  return `${hour}:${match[2]}`;
+}
+
+function alignLocalizedSchedule(schedule, localized, defaults) {
+  // Legacy translations may contain rows that were removed from the Vietnamese schedule.
+  const remaining = [...localized];
+  const matched = schedule.map((item) => {
+    const key = scheduleTimeKey(item.time);
+    const index = remaining.findIndex((row) => row && scheduleTimeKey(row.time) === key);
+    if (index === -1) return null;
+    const row = remaining[index];
+    remaining[index] = null;
+    return row;
+  });
+
+  return schedule.map((item, index) => {
+    const key = scheduleTimeKey(item.time);
+    const translation = matched[index]
+      || (schedule.length === localized.length ? remaining[index] : null)
+      || defaults.find((row) => scheduleTimeKey(row.time) === key);
+    const time = translation && scheduleTimeKey(translation.time) === key ? translation.time : item.time;
+    return { ...item, ...translation, time };
+  });
+}
+
+function normalizeRsvpSideOptions(savedList, defaultList) {
+  if (!Array.isArray(savedList)) return defaultList;
+  return savedList
+    .filter((item) => item && typeof item === 'object' && item.id)
+    .map((item) => {
+      const defMatch = defaultList.find((d) => d.id === item.id);
+      const rawLabel = item.label && typeof item.label === 'object' ? item.label : {};
+      const fallbackText = typeof item.label === 'string' ? item.label : '';
+      return {
+        id: String(item.id),
+        enabled: item.enabled !== false,
+        label: {
+          vi: String(rawLabel.vi ?? fallbackText ?? defMatch?.label?.vi ?? item.id),
+          en: String(rawLabel.en ?? fallbackText ?? defMatch?.label?.en ?? rawLabel.vi ?? item.id),
+          zh: String(rawLabel.zh ?? fallbackText ?? defMatch?.label?.zh ?? rawLabel.vi ?? item.id),
+        },
+      };
+    });
+}
+
+function mergeAuxiliaryLocale(defAuxLoc, savedAuxLoc) {
+  if (!savedAuxLoc || typeof savedAuxLoc !== 'object') return defAuxLoc;
+  const merged = { ...defAuxLoc };
+  for (const key of Object.keys(defAuxLoc)) {
+    const defVal = defAuxLoc[key];
+    const savVal = savedAuxLoc[key];
+    if (savVal && typeof savVal === 'object' && !Array.isArray(savVal)) {
+      merged[key] = { ...defVal, ...savVal };
+      if (key === 'gallery' && defVal.categories) {
+        merged[key].categories = { ...defVal.categories, ...(savVal.categories || {}) };
+      }
+    }
+  }
+  return merged;
+}
+
+function mergeMediaSlots(defMedia, savedMedia) {
+  const merged = {};
+  for (const [k, defSlot] of Object.entries(defMedia)) {
+    merged[k] = { ...defSlot, ...(savedMedia?.[k] || {}) };
+  }
+  if (savedMedia && typeof savedMedia === 'object') {
+    for (const [k, slot] of Object.entries(savedMedia)) {
+      if (!merged[k] && slot && typeof slot === 'object') {
+        merged[k] = { ...slot };
+      }
+    }
+  }
+  return merged;
+}
+
 function mergeSideBranch(defSide, savedSide) {
   const s = savedSide || {};
+  const scheduleItems = Array.isArray(s.scheduleItems)
+    ? s.scheduleItems.filter((row) => row && typeof row === 'object' && !Array.isArray(row))
+    : defSide.scheduleItems;
+  const rsvpSideOptions = normalizeRsvpSideOptions(s.rsvpSideOptions, defSide.rsvpSideOptions);
   const mergeLoc = (defLoc, savedLoc) => ({
     ...defLoc,
     ...(savedLoc || {}),
-    scheduleItems: Array.isArray(savedLoc?.scheduleItems)
-      ? savedLoc.scheduleItems
-      : defLoc.scheduleItems,
+    scheduleItems: alignLocalizedSchedule(
+      scheduleItems,
+      Array.isArray(savedLoc?.scheduleItems) ? savedLoc.scheduleItems : defLoc.scheduleItems,
+      defLoc.scheduleItems,
+    ),
   });
 
   return {
     ...defSide,
     ...s,
-    scheduleItems: Array.isArray(s.scheduleItems) ? s.scheduleItems : defSide.scheduleItems,
+    scheduleItems,
+    rsvpSideOptions,
     i18n: {
       en: mergeLoc(defSide.i18n.en, s.i18n?.en),
       zh: mergeLoc(defSide.i18n.zh, s.i18n?.zh),
@@ -303,7 +958,16 @@ function mergeSideBranch(defSide, savedSide) {
 function deepMergeSettings(defaults, saved) {
   if (!saved || typeof saved !== 'object') return defaults;
   return {
+    theme: { ...defaults.theme, ...(saved.theme || {}) },
     music: { ...defaults.music, ...(saved.music || {}) },
+    media: mergeMediaSlots(defaults.media, saved.media),
+    gallery: Array.isArray(saved.gallery) ? saved.gallery : defaults.gallery,
+    story: Array.isArray(saved.story) ? saved.story : defaults.story,
+    auxiliary: {
+      vi: mergeAuxiliaryLocale(defaults.auxiliary.vi, saved.auxiliary?.vi),
+      en: mergeAuxiliaryLocale(defaults.auxiliary.en, saved.auxiliary?.en),
+      zh: mergeAuxiliaryLocale(defaults.auxiliary.zh, saved.auxiliary?.zh),
+    },
     shared: {
       vi: { ...defaults.shared.vi, ...(saved.shared?.vi || {}) },
       en: { ...defaults.shared.en, ...(saved.shared?.en || {}) },
@@ -350,14 +1014,21 @@ function migrateLegacyInvitations() {
 }
 
 const defaults = buildDefaultCmsSettings();
+const cachedSettings = loadLocalJson(LS_SETTINGS_KEY, null);
+const cachedRevision = Number.isSafeInteger(cachedSettings?.revision) && cachedSettings.revision >= 0
+  ? cachedSettings.revision
+  : null;
 let state = {
-  settings: deepMergeSettings(defaults, loadLocalJson(LS_SETTINGS_KEY, null)),
-  invitations: migrateLegacyInvitations(),
-  rsvps: loadLocalJson(LS_RSVPS_KEY, []).map(({ message: _m, ...rest }) => rest),
+  settings: deepMergeSettings(defaults, cachedRevision === null ? null : cachedSettings.settings),
+  settingsRevision: cachedRevision,
+  invitations: [],
+  rsvps: [],
   hydratedFromServer: false,
+  hydrationSettled: false,
 };
 
 const listeners = new Set();
+let invitationHistoryRead = false;
 function emit() {
   for (const fn of listeners) fn();
 }
@@ -397,15 +1068,12 @@ function getSnapshot() {
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === LS_SETTINGS_KEY) {
-      setState({
-        settings: deepMergeSettings(buildDefaultCmsSettings(), loadLocalJson(LS_SETTINGS_KEY, null)),
-      });
-    } else if (e.key === LS_INVITATIONS_KEY) {
+      const cached = loadLocalJson(LS_SETTINGS_KEY, null);
+      if (Number.isSafeInteger(cached?.revision) && cached.revision > (state.settingsRevision ?? -1)) {
+        setState({ settings: deepMergeSettings(defaults, cached.settings), settingsRevision: cached.revision });
+      }
+    } else if (e.key === LS_INVITATIONS_KEY && invitationHistoryRead) {
       setState({ invitations: loadLocalJson(LS_INVITATIONS_KEY, []) });
-    } else if (e.key === LS_RSVPS_KEY) {
-      setState({
-        rsvps: loadLocalJson(LS_RSVPS_KEY, []).map(({ message: _m, ...rest }) => rest),
-      });
     }
   });
 
@@ -422,95 +1090,240 @@ if (typeof window !== 'undefined') {
   }
 }
 
-let initialFetchStarted = false;
-export async function syncCmsFromServer(force = false) {
-  if (typeof window === 'undefined') return;
-  if (initialFetchStarted && !force) return;
-  initialFetchStarted = true;
+let settingsRequest;
+let lastSettingsSync = 0;
 
-  const [settingsRes, invRes, rsvpRes] = await Promise.allSettled([
-    api.get('/api/cms/settings'),
-    api.get('/api/cms/invitations'),
-    api.get('/api/rsvp'),
-  ]);
-
-  const next = { hydratedFromServer: true };
-
-  if (settingsRes.status === 'fulfilled' && settingsRes.value?.data?.settings) {
-    const merged = deepMergeSettings(buildDefaultCmsSettings(), settingsRes.value.data.settings);
-    saveLocalJson(LS_SETTINGS_KEY, merged);
-    next.settings = merged;
+function acceptSettings(data) {
+  if (data?.success !== true || data.persistent !== true
+    || !Number.isSafeInteger(data.revision) || data.revision < 0
+    || (data.settings !== null && (!data.settings || typeof data.settings !== 'object' || Array.isArray(data.settings)))) {
+    throw new Error('Máy chủ chưa xác nhận dữ liệu thiệp.');
   }
 
-  if (invRes.status === 'fulfilled' && Array.isArray(invRes.value?.data?.invitations)) {
-    const serverInvs = invRes.value.data.invitations;
-    if (serverInvs.length > 0 || state.invitations.length === 0) {
-      // Merge unique by id so neither local nor server cards are lost
-      const map = new Map();
-      for (const item of [...serverInvs, ...state.invitations]) {
-        if (item?.id) map.set(String(item.id), item);
-      }
-      const mergedInvs = Array.from(map.values());
-      saveLocalJson(LS_INVITATIONS_KEY, mergedInvs);
-      next.invitations = mergedInvs;
-    }
-  }
-
-  if (rsvpRes.status === 'fulfilled' && Array.isArray(rsvpRes.value?.data?.recentGuests)) {
-    const serverRsvps = rsvpRes.value.data.recentGuests.map(({ message: _m, ...rest }) => rest);
-    if (serverRsvps.length > 0 || state.rsvps.length === 0) {
-      const map = new Map();
-      for (const item of [...serverRsvps, ...state.rsvps]) {
-        const k = item?.id || `${item.invitationType}_${item.fullName}_${item.submittedAt}`;
-        map.set(String(k), item);
-      }
-      const mergedRsvps = Array.from(map.values());
-      saveLocalJson(LS_RSVPS_KEY, mergedRsvps);
-      next.rsvps = mergedRsvps;
-    }
-  }
-
-  setState(next);
-}
-
-export async function saveCmsSettings(newSettings) {
-  const merged = deepMergeSettings(buildDefaultCmsSettings(), {
-    ...newSettings,
-    updatedAt: new Date().toISOString(),
+  // Always accept authoritative settings returned from Neon DB (including direct SQL table edits
+  // where `revision` may not have changed).
+  const settings = deepMergeSettings(defaults, data.settings);
+  saveLocalJson(LS_SETTINGS_KEY, { settings: data.settings, revision: data.revision });
+  setState({
+    settings,
+    settingsRevision: data.revision,
+    hydratedFromServer: true,
+    hydrationSettled: true,
   });
-  saveLocalJson(LS_SETTINGS_KEY, merged);
-  setState({ settings: merged });
-
-  try {
-    const res = await api.put('/api/cms/settings', merged);
-    if (res.data?.settings) {
-      const synced = deepMergeSettings(buildDefaultCmsSettings(), res.data.settings);
-      saveLocalJson(LS_SETTINGS_KEY, synced);
-      setState({ settings: synced });
-    }
-  } catch {
-    // Offline / static dev fallback already persisted in localStorage
-  }
-  return merged;
+  return { settings, revision: data.revision };
 }
 
-export async function resetCmsSettings() {
-  const fresh = {
-    ...buildDefaultCmsSettings(),
-    updatedAt: new Date().toISOString(),
-  };
-  saveLocalJson(LS_SETTINGS_KEY, fresh);
-  setState({ settings: fresh });
-  try {
-    await api.put('/api/cms/settings', fresh);
-  } catch {
-    // ignore
+export async function syncCmsSettings(force = false) {
+  if (settingsRequest) return settingsRequest;
+  if (!force && state.hydratedFromServer && Date.now() - lastSettingsSync < SETTINGS_REFRESH_INTERVAL) {
+    return { settings: state.settings, revision: state.settingsRevision };
   }
-  return fresh;
+
+  settingsRequest = (async () => {
+    let res;
+    try {
+      res = await api.get('/api/cms/settings');
+    } catch (error) {
+      const status = error?.response?.status;
+      if (!error?.response || status === 502 || status === 503 || status === 504) {
+        res = await api.get('/api/cms/settings');
+      } else {
+        throw error;
+      }
+    }
+    const result = acceptSettings(res.data);
+    lastSettingsSync = Date.now();
+    return result;
+  })();
+
+  try {
+    return await settingsRequest;
+  } catch (err) {
+    if (!state.hydrationSettled) {
+      setState({ hydrationSettled: true });
+    }
+    throw err;
+  } finally {
+    settingsRequest = null;
+  }
+}
+
+// Kick off Neon DB fetch immediately at module load on the client so DB settings arrive as fast as possible
+if (typeof window !== 'undefined' && !isPreviewIframe) {
+  void syncCmsSettings(true).catch(() => {});
+}
+
+export async function syncInvitations(force = false) {
+  if (!invitationHistoryRead) {
+    invitationHistoryRead = true;
+    setState({ invitations: migrateLegacyInvitations() });
+  }
+
+  let response;
+  try {
+    response = await adminRequest(api.get('/api/cms/invitations', adminOptions()));
+  } catch (error) {
+    const status = error?.response?.status;
+    if (!error?.response || status === 502 || status === 503 || status === 504) {
+      response = await adminRequest(api.get('/api/cms/invitations', adminOptions()));
+    } else {
+      throw error;
+    }
+  }
+
+  const { data } = response;
+  if (!Array.isArray(data?.invitations)) throw new Error('Không đọc được danh sách thiệp mời.');
+  const serverInvitations = data.invitations.map((item) => ({ ...item, syncedToDb: true }));
+  const serverIds = new Set(serverInvitations.map((item) => String(item?.id)));
+
+  // Upload any local invitations that have not yet been persisted to Neon (e.g. created while offline/before deploy)
+  const unsyncedLocal = state.invitations.filter(
+    (item) => item?.id && item.syncedToDb !== true && !serverIds.has(String(item.id))
+  );
+  const uploadedLocal = [];
+  if (unsyncedLocal.length > 0) {
+    const uploadResults = await Promise.allSettled(
+      unsyncedLocal.map((item) =>
+        adminRequest(api.post('/api/cms/invitations', item, adminOptions()))
+      )
+    );
+    unsyncedLocal.forEach((item, idx) => {
+      const ok = uploadResults[idx]?.status === 'fulfilled' && uploadResults[idx].value?.data?.persistent === true;
+      uploadedLocal.push({ ...item, syncedToDb: ok });
+    });
+  }
+
+  const mergedMap = new Map();
+  for (const item of [...uploadedLocal, ...serverInvitations]) {
+    if (item?.id) mergedMap.set(String(item.id), item);
+  }
+  const invitations = Array.from(mergedMap.values()).sort(
+    (a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)
+  );
+  saveLocalJson(LS_INVITATIONS_KEY, invitations);
+  setState({ invitations });
+  return invitations;
+}
+
+let rsvpRead = 0;
+export async function syncRsvpConfirmations() {
+  const read = ++rsvpRead;
+  const { data } = await adminRequest(api.get('/api/rsvp', adminOptions()));
+  if (data?.persistent !== true || !Array.isArray(data.recentGuests)) {
+    throw new Error('Không đọc được danh sách xác nhận tham dự.');
+  }
+  if (read === rsvpRead) setState({ rsvps: data.recentGuests });
+}
+
+export async function syncCmsFromServer(force = false) {
+  const results = await Promise.allSettled([
+    syncCmsSettings(force),
+    syncInvitations(force),
+    syncRsvpConfirmations(),
+  ]);
+  const failure = results.find(({ status }) => status === 'rejected');
+  if (failure) throw failure.reason;
+  return results[0].value;
+}
+
+export async function saveCmsSettings(settings, revision) {
+  let response;
+  try {
+    response = await adminRequest(api.put('/api/cms/settings', { settings, revision }, adminOptions()));
+  } catch (error) {
+    const status = error?.response?.status;
+    const isTransient = !error?.response || status === 502 || status === 503 || status === 504;
+    if (!isTransient) throw error;
+    response = await adminRequest(api.put('/api/cms/settings', { settings, revision }, adminOptions()));
+  }
+  const saved = acceptSettings(response.data);
+  lastSettingsSync = Date.now();
+  return saved;
+}
+
+export function resetCmsSettings(revision) {
+  return saveCmsSettings(buildDefaultCmsSettings(), revision);
+}
+
+export function getLegacyCmsSettings() {
+  const legacy = loadLocalJson(LEGACY_SETTINGS_KEY, null);
+  return legacy?.updatedAt ? deepMergeSettings(defaults, legacy) : null;
+}
+
+const SS_VERIFIED_INVITATIONS_KEY = 'wedding_verified_guest_links_v1';
+
+function buildGuestVerificationKey({ side = 'bride', guestName = '', inviterName = '', lang = 'vi', songId = '' }) {
+  const cleanSide = side === 'groom' ? 'groom' : 'bride';
+  const cleanGuest = String(guestName || '').trim().toLowerCase();
+  const cleanInviter = String(inviterName || '').trim().toLowerCase();
+  const cleanLang = lang === 'zh' ? 'zh' : lang === 'en' ? 'en' : 'vi';
+  const cleanSong = String(songId || '').trim().toLowerCase();
+  return `${cleanSide}|${cleanGuest}|${cleanInviter}|${cleanLang}|${cleanSong}`;
+}
+
+export function isCachedVerifiedInvitation(params) {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.sessionStorage.getItem(SS_VERIFIED_INVITATIONS_KEY);
+    if (!raw) return false;
+    const map = JSON.parse(raw);
+    return map?.[buildGuestVerificationKey(params)] === true;
+  } catch {
+    return false;
+  }
+}
+
+function setCachedVerifiedInvitation(params, isValid) {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = window.sessionStorage.getItem(SS_VERIFIED_INVITATIONS_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    const key = buildGuestVerificationKey(params);
+    if (isValid) {
+      map[key] = true;
+    } else {
+      delete map[key];
+    }
+    window.sessionStorage.setItem(SS_VERIFIED_INVITATIONS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export async function verifyGuestInvitation({
+  side = 'bride',
+  guestName = '',
+  inviterName = '',
+  lang = 'vi',
+  songId = '',
+}) {
+  const queryParams = {
+    side: side === 'groom' ? 'groom' : 'bride',
+    guest: String(guestName || '').trim(),
+    inviter: String(inviterName || '').trim(),
+    lang: lang === 'zh' ? 'zh' : lang === 'en' ? 'en' : 'vi',
+    music: String(songId || '').trim().toLowerCase(),
+  };
+
+  let res;
+  try {
+    res = await api.get('/api/cms/verify-invitation', { params: queryParams });
+  } catch (error) {
+    const status = error?.response?.status;
+    if (!error?.response || status === 502 || status === 503 || status === 504) {
+      res = await api.get('/api/cms/verify-invitation', { params: queryParams });
+    } else {
+      throw error;
+    }
+  }
+
+  const valid = res?.data?.valid === true;
+  setCachedVerifiedInvitation({ side, guestName, inviterName, lang, songId }, valid);
+  return valid;
 }
 
 /**
- * Every click on "Sao chép link" creates 1 tracked invitation card record.
+ * Every click on "Sao chép link" creates 1 tracked invitation card record and persists it to Neon DB.
  */
 export async function recordCreatedInvitation(item) {
   const now = new Date();
@@ -534,95 +1347,114 @@ export async function recordCreatedInvitation(item) {
       hour: '2-digit',
       minute: '2-digit',
     }),
+    syncedToDb: false,
   };
 
-  const updated = [record, ...state.invitations].slice(0, 5000);
-  saveLocalJson(LS_INVITATIONS_KEY, updated);
-  setState({ invitations: updated });
+  const optimistic = [record, ...state.invitations].slice(0, 5000);
+  saveLocalJson(LS_INVITATIONS_KEY, optimistic);
+  setState({ invitations: optimistic });
 
+  let savedToDb = false;
   try {
-    await api.post('/api/cms/invitations', record);
+    let res;
+    try {
+      res = await adminRequest(api.post('/api/cms/invitations', record, adminOptions()));
+    } catch (error) {
+      const status = error?.response?.status;
+      if (!error?.response || status === 502 || status === 503 || status === 504) {
+        res = await adminRequest(api.post('/api/cms/invitations', record, adminOptions()));
+      } else {
+        throw error;
+      }
+    }
+    savedToDb = res?.data?.persistent === true;
   } catch {
-    // Persisted locally when backend is offline
+    savedToDb = false;
   }
-  return record;
+
+  if (savedToDb) {
+    const serverInviter = res?.data?.invitation?.inviter || record.inviter;
+    const confirmedList = state.invitations.map((x) =>
+      x.id === record.id ? { ...x, inviter: serverInviter, syncedToDb: true } : x
+    );
+    saveLocalJson(LS_INVITATIONS_KEY, confirmedList);
+    setState({ invitations: confirmedList });
+    setCachedVerifiedInvitation(
+      {
+        side: record.side,
+        guestName: record.guestName,
+        inviterName: serverInviter,
+        lang: record.lang,
+        songId: record.songId,
+      },
+      true
+    );
+  }
+
+  return { ...record, syncedToDb: savedToDb };
 }
 
 export async function deleteCreatedInvitation(id) {
+  await adminRequest(api.delete(`/api/cms/invitations/${encodeURIComponent(id)}`, adminOptions()));
   const updated = state.invitations.filter((x) => String(x.id) !== String(id));
   saveLocalJson(LS_INVITATIONS_KEY, updated);
   setState({ invitations: updated });
-  try {
-    await api.delete(`/api/cms/invitations/${encodeURIComponent(id)}`);
-  } catch {
-    // ignore
-  }
 }
 
 export async function clearCreatedInvitations(side = '') {
+  await adminRequest(api.delete('/api/cms/invitations', adminOptions(side ? { side } : {})));
   const updated = side ? state.invitations.filter((x) => x.side !== side) : [];
   saveLocalJson(LS_INVITATIONS_KEY, updated);
   setState({ invitations: updated });
-  try {
-    await api.delete('/api/cms/invitations', { params: side ? { side } : {} });
-  } catch {
-    // ignore
-  }
 }
 
-/**
- * Record website attendance confirmation — STRICTLY WITHOUT guest `message`!
- */
-export function recordLocalRsvpConfirmation(confirmation) {
-  if (!confirmation || !confirmation.fullName) return;
-  const now = new Date();
-  const cleanRecord = {
-    id: confirmation.id || `rsvp_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`,
-    fullName: String(confirmation.fullName).trim(),
-    side: String(confirmation.side || '').trim(),
-    invitationType: confirmation.invitationType === 'groom' ? 'groom' : 'bride',
-    language: confirmation.language || 'vi',
-    attendance: true,
-    dateFormatted:
-      confirmation.dateFormatted ||
-      now.toLocaleString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }),
-    submittedAt: confirmation.submittedAt || now.toISOString(),
-  };
-  // Deduplicate by id or recent same-name + same-type within 30s
-  const filtered = state.rsvps.filter((r) => String(r.id) !== String(cleanRecord.id));
-  const updated = [cleanRecord, ...filtered].slice(0, 5000);
-  saveLocalJson(LS_RSVPS_KEY, updated);
-  setState({ rsvps: updated });
-  return cleanRecord;
+export async function importRsvpConfirmations() {
+  const legacyRsvps = loadLocalJson(LS_RSVPS_KEY, []);
+  const rsvps = Array.isArray(legacyRsvps) ? legacyRsvps : [];
+  const { data } = await adminRequest(api.post('/api/rsvp/import', { rsvps }, adminOptions()));
+  if (data?.success !== true) throw new Error('Không cập nhật được xác nhận tham dự.');
+  await syncRsvpConfirmations();
+  return data;
+}
+
+export async function retryRsvpDelivery() {
+  const { data } = await adminRequest(api.post('/api/rsvp/retry', {}, adminOptions()));
+  if (data?.success !== true) throw new Error('Không gửi lại được xác nhận tham dự.');
+  await syncRsvpConfirmations();
+  return data;
 }
 
 export async function deleteRsvpConfirmation(id) {
-  const updated = state.rsvps.filter((x) => String(x.id) !== String(id));
-  saveLocalJson(LS_RSVPS_KEY, updated);
-  setState({ rsvps: updated });
-  try {
-    await api.delete(`/api/rsvp/${encodeURIComponent(id)}`);
-  } catch {
-    // ignore
-  }
+  const { data } = await adminRequest(api.delete(`/api/rsvp/${encodeURIComponent(id)}`, adminOptions()));
+  if (data?.success !== true) throw new Error('Không xóa được xác nhận tham dự.');
+  rsvpRead += 1;
+  setState({ rsvps: state.rsvps.filter((row) => String(row.id) !== String(id)) });
 }
 
 export async function clearRsvpConfirmations(invitationType = '') {
-  const updated = invitationType
-    ? state.rsvps.filter((x) => x.invitationType !== invitationType)
-    : [];
-  saveLocalJson(LS_RSVPS_KEY, updated);
-  setState({ rsvps: updated });
-  try {
-    await api.delete('/api/rsvp', { params: invitationType ? { invitationType } : {} });
-  } catch {
-    // ignore
-  }
+  const { data } = await adminRequest(api.delete('/api/rsvp', adminOptions(invitationType ? { invitationType } : {})));
+  if (data?.success !== true) throw new Error('Không xóa được danh sách xác nhận tham dự.');
+  rsvpRead += 1;
+  setState({ rsvps: invitationType ? state.rsvps.filter((row) => row.invitationType !== invitationType) : [] });
 }
 
 export function useCmsStore() {
-  if (typeof window !== 'undefined' && !initialFetchStarted && !isPreviewIframe) {
-    void syncCmsFromServer();
-  }
+  useEffect(() => {
+    if (isPreviewIframe) return;
+    const refresh = (force = false) => {
+      if (!document.hidden) void syncCmsSettings(force).catch(() => {});
+    };
+    const onVisibility = () => refresh(true);
+    const onPageShow = (event) => {
+      if (event.persisted) refresh(true);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
