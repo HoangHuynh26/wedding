@@ -5,12 +5,25 @@ import { useLanguage } from '../../context/LanguageContext';
 import { sanitizeValidInvitationSearch } from '../../utils/invitationCodec';
 import styles from './NotFound.module.css';
 
-export default function NotFound() {
+const INVALID_GUEST_MESSAGES = {
+  vi: 'Liên kết thiệp mời cá nhân này không có trong danh sách khách mời hoặc đã bị thay đổi thông tin. Vui lòng mở đúng đường dẫn thiệp mời gốc đã được gửi.',
+  en: 'This personalized invitation link was not found in our guest list or has been modified. Please open the original invitation link sent to you.',
+  zh: '此专属请柬链接未在宾客名单中找到或信息已被更改，请打开向您发送的原始请柬链接。',
+};
+
+export default function NotFound({ invalidGuestInvitation = false }) {
   const { search } = useLocation();
   const { t, language, isGroomSide } = useLanguage();
   const { title, description, backHome } = t.notFound;
-  const query = sanitizeValidInvitationSearch(search, weddingConfig.playlist, language);
+  const query = invalidGuestInvitation
+    ? language !== 'vi'
+      ? `lang=${encodeURIComponent(language)}`
+      : ''
+    : sanitizeValidInvitationSearch(search, weddingConfig.playlist, language);
   const invitationPath = isGroomSide ? '/chu-re' : '/';
+  const resolvedDescription = invalidGuestInvitation
+    ? INVALID_GUEST_MESSAGES[language] || INVALID_GUEST_MESSAGES.vi
+    : description;
 
   return (
     <main id="invitation-not-found" className={styles.page} aria-labelledby="not-found-heading">
@@ -38,7 +51,7 @@ export default function NotFound() {
           <span className={styles.rings} />
         </div>
 
-        <p className={styles.description}>{description}</p>
+        <p className={styles.description}>{resolvedDescription}</p>
 
         <Link
           className={styles.backLink}

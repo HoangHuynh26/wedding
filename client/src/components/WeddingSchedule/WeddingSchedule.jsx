@@ -5,7 +5,9 @@ import { createScheduleCurtains, schedulePaper, scheduleVelvet } from './schedul
 import styles from './WeddingSchedule.module.css';
 
 export default function WeddingSchedule() {
-  const { t } = useLanguage();
+  const { t, media } = useLanguage();
+  const activePaper = media?.schedule_paper?.src || schedulePaper;
+  const activeVelvet = media?.schedule_velvet?.src || scheduleVelvet;
   const schedule = t.theDay || {};
   const items = schedule.items || [];
   const sectionRef = useRef(null);
@@ -80,7 +82,7 @@ export default function WeddingSchedule() {
     }
 
     const image = new Image();
-    image.src = scheduleVelvet;
+    image.src = activeVelvet;
     image.decode().then(() => {
       if (cancelled) return;
       renderer = createScheduleCurtains(canvas, image);
@@ -104,7 +106,7 @@ export default function WeddingSchedule() {
       renderer?.dispose();
       showRestingCurtains();
     };
-  }, [progress, reducedMotion]);
+  }, [progress, reducedMotion, activeVelvet]);
 
   useMotionValueEvent(progress, 'change', value => updateRef.current?.(value));
 
@@ -118,7 +120,7 @@ export default function WeddingSchedule() {
       <div
         ref={folioRef}
         className={styles.curtainFolio}
-        style={{ '--schedule-paper': `url("${schedulePaper}")`, '--schedule-velvet': `url("${scheduleVelvet}")` }}
+        style={{ '--schedule-paper': `url("${activePaper}")`, '--schedule-velvet': `url("${activeVelvet}")` }}
       >
         <div ref={drapesRef} className={styles.drapes} aria-hidden="true">
           <div className={`${styles.drape} ${styles.left}`} />

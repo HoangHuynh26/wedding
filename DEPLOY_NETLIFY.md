@@ -1,59 +1,35 @@
-# Hướng Dẫn Deploy Lên Netlify (Wedding Invitation)
+# Hướng dẫn Build & Triển khai Full-Stack (Frontend + Backend) trên Netlify
 
-Dự án thiệp cưới đã được cấu hình toàn diện để hoạt động 100% trên Netlify (bao gồm cả giao diện React Vite và hệ thống Serverless API tiếp nhận RSVP gửi về Make.com/Excel).
+Toàn bộ dự án chạy trên **một site Netlify duy nhất** thông qua file cấu hình gốc `netlify.toml`:
+- **Frontend (React + Vite)**: Build từ `client/` ra `client/dist`.
+- **Backend API (Serverless Functions)**: Đóng gói tự động từ `netlify/functions/` (`admin-session`, `cms`, `rsvp`, `health`, `rsvp-make-retry`) và định tuyến cùng tên miền qua `/api/*`.
+- **Edge Function OG Meta**: `netlify/edge-functions/og-meta.js` tự động gắn tiêu đề, mô tả và ảnh xem trước theo bên Cô dâu / Chú rể và ngôn ngữ (`vi` / `en` / `zh`) khi gửi link trên Zalo, Messenger, Facebook.
 
----
+## 1. Chuẩn bị cơ sở dữ liệu Neon PostgreSQL
 
-## 🚀 Cách 1: Deploy Tự Động Qua Git (GitHub / GitLab / Bitbucket) — Khuyên Dùng
+1. Mở **SQL Editor** trên Neon và chạy toàn bộ file `database/wedding-neon.sql` (có thể chạy lại nhiều lần mà không mất dữ liệu hay mã PIN hiện có).
+2. Sao chép chuỗi kết nối **Pooled connection** (`postgresql://...`) từ mục **Connect** trên Neon.
 
-1. Đẩy toàn bộ source code dự án lên repository GitHub (hoặc GitLab).
-2. Đăng nhập vào [Netlify](https://app.netlify.com/) và chọn **"Add new site"** -> **"Import an existing project"**.
-3. Chọn Git provider và repository của bạn.
-4. Netlify sẽ tự động nhận diện file `netlify.toml` ở thư mục gốc với các thông số:
-   - **Build command**: `npm --prefix client install && npm --prefix client run build`
-   - **Publish directory**: `client/dist`
-   - **Functions directory**: `netlify/functions`
-5. Nhấn **"Deploy site"**.
+## 2. Cấu hình trên giao diện Netlify
 
----
+1. Vào **Site configuration → Build & deploy → Build settings**:
+   - **Base directory**: **Để trống** (để Netlify đọc `netlify.toml` ở thư mục gốc của repo, thấy được cả `client/` và `netlify/`).
+   - **Build command** & **Publish directory**: Tự động nhận từ `netlify.toml` (`client/dist` và `netlify/functions`).
+2. Vào **Site configuration → Environment variables**, thêm 2 biến môi trường:
+   - `DATABASE_URL`: Chuỗi kết nối Neon PostgreSQL.
+   - `MAKE_WEBHOOK_URL`: URL Webhook Make.com nhận xác nhận tham dự.
+   - *(Không cần đặt `VITE_API_URL` vì `netlify.toml` đã cấu hình sẵn cùng tên miền `/api/*`).*
 
-## ⚡ Cách 2: Deploy Thủ Công (Kéo Thả Nhanh)
+## 3. Đổi mã PIN Admin (Bcrypt)
 
-1. Chạy lệnh build ở thư mục client:
-   ```bash
-   cd client
-   npm run build
-   ```
-2. Mở trình duyệt và truy cập [app.netlify.com/drop](https://app.netlify.com/drop).
-3. Kéo toàn bộ thư mục `client/dist` thả vào khung trình duyệt.
-4. Website sẽ online ngay lập tức với link dạng `https://your-site-name.netlify.app`.
+- Hệ thống hỗ trợ mã băm **bcrypt** (`$2a$`, `$2b$`, `$2y$`) và tương thích ngược với `scrypt`.
+- Để đổi mã PIN mới trên Neon Database, chạy tại thư mục gốc:
+  ```powershell
+  node scripts/change-admin-pin.js
+  ```
 
----
+## 4. Luồng hoạt động trên Netlify
 
-## 💻 Cách 3: Deploy Bằng Netlify CLI
-
-1. Chạy lệnh deploy:
-   ```bash
-   npx netlify deploy --prod
-   ```
-2. Làm theo hướng dẫn trên terminal để đăng nhập tài khoản Netlify và chọn site deploy.
-
----
-
-## ⚙️ Cấu Hình Biến Môi Trường Trên Netlify (Environment Variables)
-
-Vào **Site configuration** -> **Environment variables** trên Netlify Dashboard và thêm:
-
-| Biến | Giá trị mẫu | Mô tả |
-|---|---|---|
-| `MAKE_WEBHOOK_URL` | `https://hook.eu2.make.com/your-webhook-id` | URL Webhook của kịch bản Make.com lưu danh sách khách vào Microsoft Excel |
-| `NODE_VERSION` | `20` | Phiên bản Node.js cho quá trình build |
-
----
-
-## 📁 Cấu Trúc File Netlify Trong Dự Án
-
-- **`netlify.toml`** (Gốc): Cấu hình lệnh build, thư mục publish `client/dist`, serverless functions và các luật redirects SPA `/* -> /index.html`.
-- **`netlify/functions/rsvp.js`**: Serverless function tiếp nhận RSVP khách mời, chuẩn hóa dữ liệu tiếng Việt (ICT UTC+7), và gửi về Make.com -> Excel mà không cần duy trì server Node.js riêng.
-- **`netlify/functions/health.js`**: Serverless endpoint kiểm tra trạng thái hoạt động của hệ thống.
-- **`client/public/_redirects`**: Đảm bảo điều hướng SPA hoạt động chuẩn xác, không bao giờ bị lỗi 404 khi tải lại trang.
+- **Thông tin thiệp, hình ảnh & nội dung phụ**: Đọc/lưu trực tiếp trên Neon PostgreSQL (`wedding_card_profiles`, `wedding_schedule_items`, `wedding_media_assets`, `wedding_gallery_photos`, `wedding_auxiliary_content`, `wedding_cms_settings`). Nhạc nền 285 bài `.m4a` được phục vụ tĩnh từ `client/dist/audio` với `Accept-Ranges: bytes`.
+- **Khách mời tạo link**: Lưu trực tiếp vào bảng `wedding_cms_invitations` trên Neon.
+- **Xác nhận tham dự (RSVP)**: Khi khách ấn xác nhận, Backend `/api/rsvp` sẽ **1) Gửi dữ liệu tới Make.com trước**, sau đó **2) Lưu kết quả lên bảng `wedding_rsvps` trên Neon Database**. Nếu Make tạm thời gián đoạn, tác vụ định kỳ `rsvp-make-retry` (mỗi 15 phút) sẽ tự động gửi bù.

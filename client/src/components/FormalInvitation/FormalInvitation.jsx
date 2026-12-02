@@ -107,8 +107,10 @@ function renderWithNumHighlight(text) {
 }
 
 export default function FormalInvitation() {
-  const { t, bride, groom, isGroomSide, venueConfig } = useLanguage();
+  const { t, bride, groom, isGroomSide, venueConfig, media } = useLanguage();
   const venue = venueConfig || weddingConfig.venue;
+  const formalImgSrc = media?.formal_photo?.src || weddingConfig.formalPhoto || '/photos/tuan-0992.webp';
+  const formalImgPos = media?.formal_photo?.position || weddingConfig.formalPhotoPosition || '48% 42%';
   const { guestName, hasPersonalization } = useInvitationParams();
 
   const firstPersonName = isGroomSide ? groom.name : bride.name;
@@ -146,10 +148,10 @@ export default function FormalInvitation() {
           {/* 1. TOP COUPLE HERO PHOTO (Landscape Grand Staircase with Floating Veil) */}
           <div className={styles.topPhotoFrame}>
             <img
-              src={weddingConfig.formalPhoto || '/photos/tuan-0992.webp'}
+              src={formalImgSrc}
               alt={`${firstPersonName} & ${secondPersonName}`}
               className={styles.topHeroImg}
-              style={{ objectPosition: weddingConfig.formalPhotoPosition || '48% 42%' }}
+              style={{ objectPosition: formalImgPos }}
               loading="eager"
               decoding="async"
               fetchPriority="high"

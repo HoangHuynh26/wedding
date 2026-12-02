@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronUp, Volume2, VolumeX } from 'lucide-react';
 import { useAudio } from '../../context/AudioContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -20,12 +19,18 @@ export default function MusicButton() {
   const scrollRafRef = React.useRef(null);
 
   useEffect(() => {
+    let visible = window.scrollY > 200;
+    setShowScrollTop(visible);
+
     const handleScroll = () => {
-      setShowScrollTop(window.scrollY > 200);
+      // Keep the button steady if the viewport moves back and forth near 200px.
+      const nextVisible = window.scrollY > (visible ? 175 : 200);
+      if (nextVisible === visible) return;
+      visible = nextVisible;
+      setShowScrollTop(visible);
     };
 
     window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll();
     return () => {
       window.removeEventListener('scroll', handleScroll);
       if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
@@ -94,27 +99,19 @@ export default function MusicButton() {
 
   return (
     <div className={styles.musicButtonWrapper} data-footer-actions="music">
-      <AnimatePresence>
-        {showScrollTop && (
-          <motion.button
-            key="scroll-to-hero-btn"
-            id="scroll-to-hero-btn"
-            type="button"
-            className={styles.scrollTopButton}
-            onClick={handleScrollToHero}
-            initial={{ opacity: 0, scale: 0.78 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.78 }}
-            whileHover={{ scale: 1.08, translateY: -2 }}
-            whileTap={{ scale: 0.92 }}
-            transition={{ duration: 0.22, ease: 'easeOut' }}
-            aria-label={t.quickActions.backToTop}
-            title={t.quickActions.backToTop}
-          >
-            <ChevronUp size={18} strokeWidth={1.6} className={styles.chevronIcon} />
-          </motion.button>
-        )}
-      </AnimatePresence>
+      <button
+        id="scroll-to-hero-btn"
+        type="button"
+        className={styles.scrollTopButton}
+        data-visible={showScrollTop}
+        disabled={!showScrollTop}
+        aria-hidden={showScrollTop ? undefined : true}
+        onClick={handleScrollToHero}
+        aria-label={t.quickActions.backToTop}
+        title={t.quickActions.backToTop}
+      >
+        <ChevronUp size={18} strokeWidth={1.6} className={styles.chevronIcon} />
+      </button>
 
       <button
         type="button"

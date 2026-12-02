@@ -13,12 +13,18 @@ import RSVP from '../../components/RSVP/RSVP';
 import ScratchReveal from '../../components/ScratchReveal/ScratchReveal';
 import Venue from '../../components/Venue/Venue';
 import WeddingEnvelope from '../../components/WeddingEnvelope/WeddingEnvelope';
-import { WRAP_CLEAR_MS } from '../../components/WeddingEnvelope/openingTiming';
+import { NAMES_CREST_DELAY_MS, shouldRevealNames } from '../../components/WeddingEnvelope/openingTiming';
 import WeddingHero from '../../components/WeddingHero/WeddingHero';
 import WeddingSchedule from '../../components/WeddingSchedule/WeddingSchedule';
 import { schedulePaper, scheduleVelvet } from '../../components/WeddingSchedule/scheduleCurtains';
 import weddingConfig from '../../config/weddingConfig';
 import { useAudio } from '../../context/AudioContext';
+import { useLanguage } from '../../context/LanguageContext';
+import useInvitationParams from '../../hooks/useInvitationParams';
+import {
+  isCachedVerifiedInvitation,
+  verifyGuestInvitation,
+} from '../../store/cmsStore';
 import { validateInvitationSearch } from '../../utils/invitationCodec';
 import NotFound from '../NotFound/NotFound';
 import './Home.css';
@@ -39,19 +45,25 @@ const sectionIds = new Set([
   'footer',
 ]);
 
-const { theme } = weddingConfig;
-const themeStyle = {
-  '--wedding-ivory': theme.ivory,
-  '--wedding-champagne': theme.champagne,
-  '--wedding-pearl': theme.pearl,
-  '--wedding-navy': theme.navy,
-  '--wedding-gold': theme.gold,
-  '--wedding-slate': theme.slate,
-};
-
 export default function WeddingExperience() {
   const { pathname, search, hash } = useLocation();
-  const { playAudio, getPlaybackTime } = useAudio();
+  const { playOpeningAudio, getOpeningPlayback } = useAudio();
+  const { themeConfig, media, side, hydrationSettled, hasCachedDbSettings } = useLanguage();
+  const {
+    guestName,
+    inviterName,
+    songId,
+    lang: urlLang,
+  } = useInvitationParams();
+  const activeTheme = themeConfig || weddingConfig.theme;
+  const themeStyle = {
+    '--wedding-ivory': activeTheme.ivory,
+    '--wedding-champagne': activeTheme.champagne,
+    '--wedding-pearl': activeTheme.pearl,
+    '--wedding-navy': activeTheme.navy,
+    '--wedding-gold': activeTheme.gold,
+    '--wedding-slate': activeTheme.slate,
+  };
   const isQueryValid = validateInvitationSearch(search, weddingConfig.playlist).isValid;
   const fragment = hash.slice(1);
   const pathSegments = pathname.replace(/^\/|\/$/g, '').split('/');
@@ -66,6 +78,61 @@ export default function WeddingExperience() {
     typeof window !== 'undefined' &&
     window.self !== window.top &&
     new URLSearchParams(search).get('preview') === '1';
+
+  const requiresGuestDbVerification =
+    isQueryValid && !isPreviewEmbed && Boolean(guestName || inviterName);
+
+  const [guestDbState, setGuestDbState] = useState(() => {
+    if (!requiresGuestDbVerification) return 'valid';
+    return isCachedVerifiedInvitation({
+      side,
+      guestName,
+      inviterName,
+      lang: urlLang,
+      songId,
+    })
+      ? 'valid'
+      : 'checking';
+  });
+
+  useEffect(() => {
+    if (!requiresGuestDbVerification) {
+      setGuestDbState('valid');
+      return undefined;
+    }
+
+    let cancelled = false;
+    const cachedValid = isCachedVerifiedInvitation({
+      side,
+      guestName,
+      inviterName,
+      lang: urlLang,
+      songId,
+    });
+    setGuestDbState(cachedValid ? 'valid' : 'checking');
+
+    verifyGuestInvitation({
+      side,
+      guestName,
+      inviterName,
+      lang: urlLang,
+      songId,
+    })
+      .then((valid) => {
+        if (!cancelled) {
+          setGuestDbState(valid ? 'valid' : 'invalid');
+        }
+      })
+      .catch(() => {
+        if (!cancelled && !cachedValid) {
+          setGuestDbState('invalid');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [requiresGuestDbVerification, side, guestName, inviterName, urlLang, songId]);
 
   const [phase, setPhase] = useState(() => (destination || isPreviewEmbed ? 'open' : 'sealed'));
   const [belowFoldMounted, setBelowFoldMounted] = useState(() =>
@@ -105,6 +172,7 @@ export default function WeddingExperience() {
 
       if (data.type === 'WEDDING_CMS_PREVIEW_ENVELOPE') {
         if (data.sealed) {
+          openedByGuest.current = false;
           previewGoalYRef.current = null;
           window.scrollTo({ top: 0, behavior: 'instant' });
           setPhase('sealed');
@@ -126,12 +194,14 @@ export default function WeddingExperience() {
           const el = document.getElementById(sectionId);
           if (!el) return;
           const vh = window.innerHeight || 600;
+          const stickyEl = document.querySelector('[data-sticky-countdown]');
+          const stickyH = stickyEl ? Math.max(46, Math.ceil(stickyEl.offsetHeight)) : 50;
           const topOffset =
-            sectionId === 'hero'
+            sectionId === 'hero' || sectionId === 'countdown'
               ? 0
               : sectionId === 'schedule'
-                ? 12
-                : Math.min(36, Math.round(vh * 0.06));
+                ? Math.max(12, stickyH - 12)
+                : stickyH;
           const rect = el.getBoundingClientRect();
           const sectionTop = Math.max(0, rect.top + (window.scrollY || 0) - topOffset);
           const visibleBudget = Math.max(180, vh - topOffset - 20);
@@ -192,12 +262,12 @@ export default function WeddingExperience() {
   useEffect(() => {
     if (phase === 'sealed') return undefined;
     const criticalAssets = [
-      weddingConfig.formalPhoto || '/photos/tuan-0992.webp',
-      '/mauve-theme/mother-of-pearl.webp',
-      '/mauve-theme/jeweled-frame-cutout.webp?v=4',
-      schedulePaper,
-      scheduleVelvet,
-      '/mauve-theme/wax-seal-hh.webp',
+      media?.formal_photo?.src || weddingConfig.formalPhoto || '/photos/tuan-0992.webp',
+      media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp',
+      media?.jeweled_frame?.src || '/mauve-theme/jeweled-frame-cutout.webp?v=4',
+      media?.schedule_paper?.src || schedulePaper,
+      media?.schedule_velvet?.src || scheduleVelvet,
+      media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp',
     ];
     const imgs = criticalAssets.map((src) => {
       const img = new Image();
@@ -214,10 +284,11 @@ export default function WeddingExperience() {
   }, [phase]);
 
   useEffect(() => {
-    if (phase !== 'opening') return undefined;
+    const reducedMotion = phase === 'opening-still';
+    if (phase !== 'opening' && !reducedMotion) return undefined;
+
     const preference = window.matchMedia(motionPreference);
     const startedAt = performance.now();
-    const targetSec = WRAP_CLEAR_MS / 1000;
     let rafId = 0;
 
     const finish = () => {
@@ -225,35 +296,30 @@ export default function WeddingExperience() {
       setPhase('open');
     };
 
-    // Lock Hero name reveal directly to the audio playback clock (~5.42s veil clear -> 6.00s chorus climax)
-    // with safe wall-clock bounds [WRAP_CLEAR_MS, WRAP_CLEAR_MS + 650ms] if audio is muted or blocked.
     const checkSync = (now) => {
-      const wallElapsedMs = now - startedAt;
-      if (wallElapsedMs >= WRAP_CLEAR_MS) {
-        const audioSec = getPlaybackTime ? getPlaybackTime() : null;
-        if (
-          audioSec === null ||
-          audioSec < 0.1 ||
-          audioSec >= targetSec ||
-          wallElapsedMs >= WRAP_CLEAR_MS + 650
-        ) {
-          finish();
-          return;
-        }
+      if (shouldRevealNames({
+        elapsedMs: now - startedAt,
+        reducedMotion,
+        playback: getOpeningPlayback(),
+      })) {
+        finish();
+        return;
       }
       rafId = window.requestAnimationFrame(checkSync);
     };
 
+    const onMotionChange = (event) => {
+      if (event.matches) finish();
+    };
     rafId = window.requestAnimationFrame(checkSync);
-    preference.addEventListener('change', finish);
+    preference.addEventListener('change', onMotionChange);
     return () => {
       window.cancelAnimationFrame(rafId);
-      preference.removeEventListener('change', finish);
+      preference.removeEventListener('change', onMotionChange);
     };
-  }, [phase, getPlaybackTime]);
+  }, [phase, getOpeningPlayback]);
 
-  // Mount below-the-fold sections right after the Hero couple names have cleanly bloomed on the 6.00s climax
-  // so React never drops frames during the 5.42s -> 6.05s calligraphy reveal!
+  // Mount the lower sections after the name transition to keep its frames clear.
   useEffect(() => {
     if (phase !== 'open') return undefined;
     if (destination || belowFoldMounted) {
@@ -262,7 +328,7 @@ export default function WeddingExperience() {
     }
     const timer = window.setTimeout(() => {
       setBelowFoldMounted(true);
-    }, 520);
+    }, NAMES_CREST_DELAY_MS + 320);
     return () => window.clearTimeout(timer);
   }, [phase, destination, belowFoldMounted]);
 
@@ -287,20 +353,40 @@ export default function WeddingExperience() {
   }, [destination, locked]);
 
   function openInvitation() {
-    if (phase !== 'sealed') return;
+    if (phase !== 'sealed' || openedByGuest.current || guestDbState !== 'valid') return;
     openedByGuest.current = true;
     const reducedMotion = window.matchMedia(motionPreference).matches;
-    void playAudio({
-      fromStart: true,
-      startAtSec: reducedMotion ? 5.2 : 0,
-      fadeMs: 350,
-      syncWithTimestamp: reducedMotion ? null : performance.now(),
-    });
-    setPhase(reducedMotion ? 'open' : 'opening');
+    playOpeningAudio({ reducedMotion });
+    setPhase(reducedMotion ? 'opening-still' : 'opening');
   }
 
-  if (!isQueryValid) {
-    return <NotFound />;
+  const [dbWaitTimedOut, setDbWaitTimedOut] = useState(false);
+  useEffect(() => {
+    if (isPreviewEmbed || hydrationSettled) return undefined;
+    const timer = window.setTimeout(() => setDbWaitTimedOut(true), 3500);
+    return () => window.clearTimeout(timer);
+  }, [isPreviewEmbed, hydrationSettled]);
+
+  if (!isQueryValid || guestDbState === 'invalid') {
+    return <NotFound invalidGuestInvitation={isQueryValid && guestDbState === 'invalid'} />;
+  }
+
+  const badgeReady =
+    guestDbState === 'valid' &&
+    (isPreviewEmbed || hydrationSettled || hasCachedDbSettings || dbWaitTimedOut);
+
+  // Only hold unsealed deep-links (e.g. #rsvp / #invitation) for Neon DB hydration / guest verification;
+  // when sealed, mount the preloaded envelope immediately on Frame 0 so reloads never jerk or flash
+  if (
+    !locked &&
+    !isPreviewEmbed &&
+    (guestDbState === 'checking' || (!hydrationSettled && !hasCachedDbSettings && !dbWaitTimedOut))
+  ) {
+    return (
+      <main className="wedding-home">
+        <div className="wedding-front" style={{ ...themeStyle, minHeight: '100svh', background: activeTheme.ivory || '#E8E1E8' }} />
+      </main>
+    );
   }
 
   return (
@@ -309,8 +395,9 @@ export default function WeddingExperience() {
         <WeddingHero phase={phase}>
           {locked && (
             <WeddingEnvelope
-              phase={phase}
+              phase={phase === 'opening-still' ? 'sealed' : phase}
               onOpen={openInvitation}
+              badgeReady={badgeReady}
             />
           )}
         </WeddingHero>
@@ -318,7 +405,7 @@ export default function WeddingExperience() {
 
       {!locked && belowFoldMounted && (
         <>
-          <CursorEffect />
+          {!isPreviewEmbed && <CursorEffect />}
           <MusicButton />
           <MobileQuickActions />
 

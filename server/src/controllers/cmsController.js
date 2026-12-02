@@ -20,6 +20,61 @@ async function writeJsonFile(filePath, data) {
   await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
 }
 
+function mergeSideBranch(existingSide, incomingSide) {
+  if (!incomingSide || typeof incomingSide !== 'object') return existingSide;
+  const base = existingSide && typeof existingSide === 'object' ? existingSide : {};
+  const nextI18n = { ...(base.i18n || {}) };
+  if (incomingSide.i18n && typeof incomingSide.i18n === 'object') {
+    for (const loc of Object.keys(incomingSide.i18n)) {
+      const incLoc = incomingSide.i18n[loc];
+      if (incLoc && typeof incLoc === 'object') {
+        nextI18n[loc] = {
+          ...(nextI18n[loc] || {}),
+          ...incLoc,
+          ...(Array.isArray(incLoc.scheduleItems) ? { scheduleItems: incLoc.scheduleItems } : {}),
+        };
+      }
+    }
+  }
+  return {
+    ...base,
+    ...incomingSide,
+    ...(Array.isArray(incomingSide.scheduleItems)
+      ? { scheduleItems: incomingSide.scheduleItems }
+      : Array.isArray(base.scheduleItems)
+        ? { scheduleItems: base.scheduleItems }
+        : {}),
+    i18n: nextI18n,
+  };
+}
+
+function mergeCmsSettings(existing, incoming) {
+  const base = existing && typeof existing === 'object' ? existing : {};
+  const next = incoming && typeof incoming === 'object' ? incoming : {};
+  const mergedShared = { ...(base.shared || {}) };
+  if (next.shared && typeof next.shared === 'object') {
+    for (const loc of Object.keys(next.shared)) {
+      mergedShared[loc] = {
+        ...(mergedShared[loc] || {}),
+        ...(next.shared[loc] || {}),
+      };
+    }
+  }
+
+  return {
+    ...base,
+    ...next,
+    music: {
+      ...(base.music || {}),
+      ...(next.music || {}),
+    },
+    shared: mergedShared,
+    bride: mergeSideBranch(base.bride, next.bride),
+    groom: mergeSideBranch(base.groom, next.groom),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 class CmsController {
   static async getSettings(req, res, next) {
     try {
@@ -27,6 +82,7 @@ class CmsController {
       return res.status(200).json({
         success: true,
         settings: settings || null,
+        persistent: true,
       });
     } catch (err) {
       next(err);
@@ -37,15 +93,12 @@ class CmsController {
     try {
       const incoming = req.body && typeof req.body === 'object' ? req.body : {};
       const existing = (await readJsonFile(SETTINGS_FILE, {})) || {};
-      const merged = {
-        ...existing,
-        ...incoming,
-        updatedAt: new Date().toISOString(),
-      };
+      const merged = mergeCmsSettings(existing, incoming);
       await writeJsonFile(SETTINGS_FILE, merged);
       return res.status(200).json({
         success: true,
         settings: merged,
+        persistent: true,
       });
     } catch (err) {
       next(err);
@@ -59,6 +112,7 @@ class CmsController {
         success: true,
         count: Array.isArray(list) ? list.length : 0,
         invitations: Array.isArray(list) ? list : [],
+        persistent: true,
       });
     } catch (err) {
       next(err);

@@ -1,11 +1,16 @@
-import React from 'react';
+import React, { lazy } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AudioProvider } from './context/AudioContext';
 import { LanguageProvider } from './context/LanguageContext';
 import Home from './pages/Home/Home';
-import Admin from './pages/Admin/Admin';
 import AdminGate from './pages/Admin/AdminGate';
 import NotFound from './pages/NotFound/NotFound';
+
+const loadAdminPage = () => import('./pages/Admin/Admin');
+if (typeof window !== 'undefined' && /^\/(?:admin|(?:co-dau|chu-re)\/admin)(?:\/|$)/i.test(window.location.pathname)) {
+  void loadAdminPage();
+}
+const Admin = lazy(loadAdminPage);
 
 export default function App() {
   return (

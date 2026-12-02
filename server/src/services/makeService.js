@@ -17,7 +17,7 @@ function formatDateTimeICT(date) {
   for (const part of parts) {
     map[part.type] = part.value;
   }
-  return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+  return `${map.day}/${map.month}/${map.year} - ${map.hour}:${map.minute}:${map.second}`;
 }
 
 class MakeService {

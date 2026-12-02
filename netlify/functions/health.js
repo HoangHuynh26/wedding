@@ -1,28 +1,23 @@
-exports.handler = async function (event, context) {
-  const headers = {
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
-    'Content-Type': 'application/json',
-  };
+const { query } = require('../lib/db');
+const { preflightResponse, jsonResponse } = require('../lib/netlifyBackend');
 
-  if (event.httpMethod === 'OPTIONS') {
-    return {
-      statusCode: 204,
-      headers,
-      body: '',
-    };
+const ALLOWED_METHODS = 'GET, OPTIONS';
+
+exports.handler = async function (event) {
+  if (event.httpMethod === 'OPTIONS') return preflightResponse(ALLOWED_METHODS);
+
+  let database = 'ready';
+  try {
+    await query(`SELECT id FROM wedding_cms_settings LIMIT 1`);
+  } catch (error) {
+    database = error.code === 'DATABASE_NOT_CONFIGURED' ? 'not-configured' : 'unavailable';
   }
 
-  return {
-    statusCode: 200,
-    headers,
-    body: JSON.stringify({
-      status: 'ok',
-      service: 'wedding-invitation-netlify-function',
-      time: new Date().toISOString(),
-      platform: 'Netlify Serverless',
-      makeWebhookConfigured: Boolean(process.env.MAKE_WEBHOOK_URL),
-    }),
-  };
+  return jsonResponse(database === 'ready' ? 200 : 503, {
+    status: database === 'ready' ? 'ok' : 'unavailable',
+    service: 'wedding-invitation-api',
+    persistentStorage: 'neon',
+    database,
+    makeWebhookConfigured: Boolean(process.env.MAKE_WEBHOOK_URL),
+  }, ALLOWED_METHODS);
 };

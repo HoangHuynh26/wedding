@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check } from 'lucide-react';
 import rsvpService from '../../services/rsvpService';
@@ -7,32 +7,72 @@ import useInvitationParams from '../../hooks/useInvitationParams';
 import { triggerCelebrationFireworks } from '../Fireworks/Fireworks';
 import styles from './RSVP.module.css';
 
+function createSubmissionId() {
+  if (!globalThis.crypto?.getRandomValues) return undefined;
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
 export default function RSVP() {
-  const { t, language, bride, groom, isGroomSide } = useLanguage();
+  const { t, language, bride, groom, isGroomSide, rsvpSideOptions, media } = useLanguage();
   const { guestName, inviterName } = useInvitationParams();
+  const submission = useRef(null);
+
+  // Per-side customizable options from Neon DB (Bride & Groom cards independently toggle/customize choices)
+  const sideOptions = useMemo(() => {
+    if (Array.isArray(rsvpSideOptions)) {
+      return rsvpSideOptions;
+    }
+    return isGroomSide
+      ? [
+          { id: 'groom', label: t.rsvp.sideGroom },
+          { id: 'bride', label: t.rsvp.sideBride },
+          { id: 'mutual', label: t.rsvp.sideMutual },
+        ]
+      : [
+          { id: 'bride', label: t.rsvp.sideBride },
+          { id: 'groom', label: t.rsvp.sideGroom },
+          { id: 'mutual', label: t.rsvp.sideMutual },
+        ];
+  }, [rsvpSideOptions, t.rsvp, isGroomSide]);
 
   const defaultSideId = useMemo(() => {
+    let candidate = isGroomSide ? 'groom' : 'bride';
     if (inviterName) {
       const lower = inviterName.toLowerCase();
       if (/chú rể|nhà trai|groom|đình huy|dinh huy|新郎|男方|廷辉/.test(lower)) {
         if (!/thu hiền|thu hien|cô dâu|bride|新娘|女方|秋贤/.test(lower)) {
-          return 'groom';
+          candidate = 'groom';
         }
-      }
-      if (/thu hiền|thu hien|cô dâu|nhà gái|bride|新娘|女方|秋贤/.test(lower)) {
+      } else if (/thu hiền|thu hien|cô dâu|nhà gái|bride|新娘|女方|秋贤/.test(lower)) {
         if (!/chú rể|nhà trai|groom|đình huy|dinh huy|新郎|男方|廷辉/.test(lower)) {
-          return 'bride';
+          candidate = 'bride';
         }
       }
     }
-    return isGroomSide ? 'groom' : 'bride';
-  }, [inviterName, isGroomSide]);
+    if (sideOptions.some((opt) => opt.id === candidate)) {
+      return candidate;
+    }
+    return sideOptions[0]?.id || candidate;
+  }, [inviterName, isGroomSide, sideOptions]);
 
   const [formData, setFormData] = useState({
     fullName: guestName || '',
     sideId: defaultSideId,
     message: '',
   });
+
+  useEffect(() => {
+    setFormData((prev) => {
+      if (sideOptions.length > 0 && !sideOptions.some((opt) => opt.id === prev.sideId)) {
+        return { ...prev, sideId: defaultSideId };
+      }
+      return prev;
+    });
+  }, [sideOptions, defaultSideId]);
 
   useEffect(() => {
     setFormData((prev) => ({ ...prev, sideId: defaultSideId }));
@@ -50,26 +90,13 @@ export default function RSVP() {
   const [confirmedGuest, setConfirmedGuest] = useState(null);
   const [serverError, setServerError] = useState('');
 
-  // Refined stationery options — Groom's side listed first on Groom's page
-  const sideOptions = useMemo(
-    () =>
-      isGroomSide
-        ? [
-            { id: 'groom', label: t.rsvp.sideGroom },
-            { id: 'bride', label: t.rsvp.sideBride },
-            { id: 'mutual', label: t.rsvp.sideMutual },
-          ]
-        : [
-            { id: 'bride', label: t.rsvp.sideBride },
-            { id: 'groom', label: t.rsvp.sideGroom },
-            { id: 'mutual', label: t.rsvp.sideMutual },
-          ],
-    [t, isGroomSide]
-  );
-
+  const fallbackSideLabel = isGroomSide ? t.rsvp.sideGroom : t.rsvp.sideBride;
   const selectedOption = useMemo(() => {
-    return sideOptions.find((opt) => opt.id === formData.sideId) || sideOptions[0];
-  }, [sideOptions, formData.sideId]);
+    return (
+      sideOptions.find((opt) => opt.id === formData.sideId) ||
+      sideOptions[0] || { id: isGroomSide ? 'groom' : 'bride', label: fallbackSideLabel }
+    );
+  }, [sideOptions, formData.sideId, isGroomSide, fallbackSideLabel]);
 
   const validate = () => {
     const newErrors = {};
@@ -110,29 +137,31 @@ export default function RSVP() {
 
     try {
       const sideLabel = selectedOption.label;
+      const sideId = selectedOption.id || '';
       const invitationType = isGroomSide ? 'groom' : 'bride';
+      const details = {
+        fullName: formData.fullName.trim(),
+        side: sideLabel,
+        sideId,
+        invitationType,
+        language,
+        message: formData.message.trim(),
+        attendance: true,
+      };
+      const formSnapshot = JSON.stringify(details);
+      if (submission.current?.formSnapshot !== formSnapshot) {
+        submission.current = { formSnapshot, id: createSubmissionId() };
+      }
       const minLoadingDelay = new Promise((resolve) => {
         window.setTimeout(resolve, 900);
       });
       const [response] = await Promise.all([
-        rsvpService.submitRSVP({
-          fullName: formData.fullName.trim(),
-          side: sideLabel,
-          invitationType,
-          language,
-          message: formData.message.trim(),
-          attendance: true,
-        }),
+        rsvpService.submitRSVP({ ...details, submissionId: submission.current.id }),
         minLoadingDelay,
       ]);
 
-      setConfirmedGuest({
-        ...(response.guest || {}),
-        fullName: formData.fullName.trim(),
-        side: sideLabel,
-        invitationType,
-        message: formData.message.trim(),
-      });
+      setConfirmedGuest(response.guest || { ...details, ...response.confirmation });
+      submission.current = null;
       setSubmitSuccess(true);
       triggerCelebrationFireworks();
     } catch (err) {
@@ -155,7 +184,7 @@ export default function RSVP() {
     <section className={styles.rsvpSection} id="rsvp" aria-label={t.rsvp.formTitle}>
       {/* Iridescent dusty-mauve stationery tabletop backdrop */}
       <img
-        src="/mauve-theme/mother-of-pearl.webp"
+        src={media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp'}
         alt=""
         className={styles.tableBackdrop}
         loading="lazy"
@@ -192,7 +221,7 @@ export default function RSVP() {
             {/* Real metallic mauve-pewter HH Wax Seal stamped at the top crest */}
             <div className={styles.crestSealWrap} aria-hidden="true">
               <img
-                src="/mauve-theme/wax-seal-hh.webp"
+                src={media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp'}
                 alt=""
                 className={styles.crestSealImg}
                 draggable={false}
@@ -252,31 +281,33 @@ export default function RSVP() {
                       {errors.fullName && <span className={styles.errorText}>{errors.fullName}</span>}
                     </div>
 
-                    {/* 2. Guest Side — Printed RSVP Checkbox Chips (No Cartoon Emojis) */}
-                    <div className={styles.fieldRow}>
-                      <span className={styles.fieldLabel}>{t.rsvp.sideLabel}</span>
-                      <div className={styles.sideChoices} role="radiogroup" aria-label={t.rsvp.sideLabel}>
-                        {sideOptions.map((option) => {
-                          const isSelected = formData.sideId === option.id;
-                          return (
-                            <button
-                              key={option.id}
-                              type="button"
-                              role="radio"
-                              aria-checked={isSelected}
-                              className={`${styles.sideChoiceBtn} ${isSelected ? styles.sideChoiceActive : ''}`}
-                              onClick={() => handleSelectSide(option.id)}
-                              disabled={isSubmitting}
-                            >
-                              <span className={styles.checkboxBox} aria-hidden="true">
-                                {isSelected && <Check size={11} strokeWidth={2.5} />}
-                              </span>
-                              <span className={styles.sideChoiceText}>{option.label}</span>
-                            </button>
-                          );
-                        })}
+                    {/* 2. Guest Side — Printed RSVP Checkbox Chips (Customizable per Bride / Groom card) */}
+                    {sideOptions.length > 0 && (
+                      <div className={styles.fieldRow}>
+                        <span className={styles.fieldLabel}>{t.rsvp.sideLabel}</span>
+                        <div className={styles.sideChoices} role="radiogroup" aria-label={t.rsvp.sideLabel}>
+                          {sideOptions.map((option) => {
+                            const isSelected = selectedOption?.id === option.id;
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={isSelected}
+                                className={`${styles.sideChoiceBtn} ${isSelected ? styles.sideChoiceActive : ''}`}
+                                onClick={() => handleSelectSide(option.id)}
+                                disabled={isSubmitting}
+                              >
+                                <span className={styles.checkboxBox} aria-hidden="true">
+                                  {isSelected && <Check size={11} strokeWidth={2.5} />}
+                                </span>
+                                <span className={styles.sideChoiceText}>{option.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* 4. Wedding Wish — Ruled Fine Cotton Letter Paper */}
                     <div className={styles.fieldRow}>

@@ -73,9 +73,14 @@ function TimelineMilestoneItem({ milestone, index, fallbackImage, fallbackPositi
 }
 
 export default function LoveStory() {
-  const { t } = useLanguage();
+  const { t, storyMilestones } = useLanguage();
 
-  const milestones = t.story.milestones || weddingConfig.story;
+  const milestones =
+    Array.isArray(t.story?.milestones) && t.story.milestones.length > 0
+      ? t.story.milestones
+      : Array.isArray(storyMilestones)
+        ? storyMilestones
+        : weddingConfig.story;
 
   return (
     <section className={`section ${styles.storySection}`} id="story">
@@ -94,18 +99,18 @@ export default function LoveStory() {
           {/* Vertical Golden Connecting Line */}
           <div className={styles.timelineLine} />
 
-          {/* Timeline Items */}
+          {/* Timeline Items — images & positions strictly sourced from Neon DB wedding_story_milestones */}
           {milestones.map((milestone, index) => {
-            const fallbackImage = weddingConfig.story[index]?.image;
-            const fallbackPosition = weddingConfig.story[index]?.position;
+            const imageSrc = milestone.image || weddingConfig.story[index]?.image;
+            const imagePos = milestone.position || weddingConfig.story[index]?.position;
 
             return (
               <TimelineMilestoneItem
-                key={milestone.year + index}
+                key={(milestone.year || '') + index}
                 milestone={milestone}
                 index={index}
-                fallbackImage={fallbackImage}
-                fallbackPosition={fallbackPosition}
+                fallbackImage={imageSrc}
+                fallbackPosition={imagePos}
               />
             );
           })}

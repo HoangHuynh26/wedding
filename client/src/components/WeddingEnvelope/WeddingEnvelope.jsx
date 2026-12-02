@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { formatChineseInviter, formatEnglishInviter } from '../../config/chineseInvitation';
+import { localizeInviterName } from '../../config/chineseInvitation';
 import weddingConfig from '../../config/weddingConfig';
 import { useLanguage } from '../../context/LanguageContext';
 import useInvitationParams from '../../hooks/useInvitationParams';
@@ -33,16 +33,37 @@ const RISING_SPARKLES = [
   { id: 's22', kind: 'star', left: '71%', size: 16, dur: '6.1s', delay: '-0.4s', blink: '1.4s', drift: '-10px' },
 ];
 
-export default function WeddingEnvelope({ phase, onOpen }) {
+export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
   const headingId = useId();
-  const { language, t } = useLanguage();
+  const { language, t, media, cmsSettings } = useLanguage();
   const { guestName, inviterName } = useInvitationParams();
-  const inviterLabel =
-    language === 'zh'
-      ? formatChineseInviter(inviterName)
-      : language === 'en'
-        ? formatEnglishInviter(inviterName)
-        : inviterName;
+  const pocketImgRef = React.useRef(null);
+  const flapImgRef = React.useRef(null);
+  const [envelopeReady, setEnvelopeReady] = React.useState(false);
+
+  React.useLayoutEffect(() => {
+    const pEl = pocketImgRef.current;
+    const fEl = flapImgRef.current;
+    if (pEl?.complete && pEl.naturalWidth > 0 && fEl?.complete && fEl.naturalWidth > 0) {
+      setEnvelopeReady(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setEnvelopeReady(true), 220);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const checkImagesReady = React.useCallback(() => {
+    const pEl = pocketImgRef.current;
+    const fEl = flapImgRef.current;
+    if ((!pEl || pEl.complete) && (!fEl || fEl.complete)) {
+      setEnvelopeReady(true);
+    }
+  }, []);
+
+  const inviterLabel = React.useMemo(
+    () => localizeInviterName(inviterName, language, cmsSettings),
+    [inviterName, language, cmsSettings]
+  );
   const sealed = phase === 'sealed';
   const tapLabel = t.envelope?.tapToOpen || weddingConfig.invitation.openLabel;
 
@@ -50,6 +71,7 @@ export default function WeddingEnvelope({ phase, onOpen }) {
     <section
       className={styles.experience}
       data-phase={phase}
+      data-envelope-ready={envelopeReady ? 'true' : 'false'}
       aria-labelledby={headingId}
     >
       <div className={styles.folioStage}>
@@ -65,15 +87,19 @@ export default function WeddingEnvelope({ phase, onOpen }) {
             <picture className={styles.envelopePicture}>
               <source
                 media="(min-aspect-ratio: 105/100)"
-                srcSet="/mauve-theme/petal-envelope-wide.webp?v=4"
+                srcSet={media?.envelope_pocket_wide?.src || '/mauve-theme/petal-envelope-wide.webp?v=4'}
               />
               <img
-                src="/mauve-theme/petal-envelope.webp?v=4"
+                ref={pocketImgRef}
+                src={media?.envelope_pocket?.src || '/mauve-theme/petal-envelope.webp?v=4'}
                 alt=""
                 className={styles.pocketImg}
+                loading="eager"
                 fetchPriority="high"
-                decoding="async"
+                decoding="sync"
                 draggable={false}
+                onLoad={checkImagesReady}
+                onError={checkImagesReady}
               />
             </picture>
             <div className={styles.petalSatinSheen} />
@@ -85,15 +111,19 @@ export default function WeddingEnvelope({ phase, onOpen }) {
               <picture className={styles.envelopePicture}>
                 <source
                   media="(min-aspect-ratio: 105/100)"
-                  srcSet="/mauve-theme/petal-flap-top-wide.webp?v=4"
+                  srcSet={media?.envelope_flap_wide?.src || '/mauve-theme/petal-flap-top-wide.webp?v=4'}
                 />
                 <img
-                  src="/mauve-theme/petal-flap-top.webp?v=4"
+                  ref={flapImgRef}
+                  src={media?.envelope_flap?.src || '/mauve-theme/petal-flap-top.webp?v=4'}
                   alt=""
                   className={styles.topFlapImg}
+                  loading="eager"
                   fetchPriority="high"
-                  decoding="async"
+                  decoding="sync"
                   draggable={false}
+                  onLoad={checkImagesReady}
+                  onError={checkImagesReady}
                 />
               </picture>
               <div className={styles.flapTopShade} />
@@ -103,9 +133,12 @@ export default function WeddingEnvelope({ phase, onOpen }) {
             <div className={styles.waxSealAnchor}>
               <div className={styles.waxSealWrap}>
                 <img
-                  src="/mauve-theme/wax-seal-hh.webp?v=4"
+                  src={media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp?v=4'}
                   alt=""
                   className={styles.waxSealImg}
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="sync"
                   draggable={false}
                 />
               </div>
@@ -138,15 +171,14 @@ export default function WeddingEnvelope({ phase, onOpen }) {
           {t.envelope?.header || weddingConfig.invitation.title}
         </h1>
 
-        {(guestName || inviterLabel) && (
-          <div className={styles.guestBadge}>
-            {guestName && (
-              <>
-                <span className={styles.salutationLine}>{t.envelope.salutation}</span>
-                <strong className={styles.guestNameLine}>{guestName}</strong>
-              </>
-            )}
-            {inviterLabel && <span className={styles.inviterLine}>{inviterLabel}</span>}
+        {guestName && (
+          <div
+            className={`${styles.guestBadge} ${
+              !badgeReady || !envelopeReady ? styles.guestBadgeHidden : ''
+            }`}
+          >
+            <span className={styles.salutationLine}>{t.envelope.salutation}</span>
+            <strong className={styles.guestNameLine}>{guestName}</strong>
           </div>
         )}
 
@@ -155,7 +187,7 @@ export default function WeddingEnvelope({ phase, onOpen }) {
           type="button"
           className={styles.openerBtn}
           onClick={onOpen}
-          disabled={!sealed}
+          disabled={!sealed || !badgeReady}
           aria-label={tapLabel}
         />
       </div>

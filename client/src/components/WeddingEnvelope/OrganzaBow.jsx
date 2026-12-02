@@ -523,6 +523,10 @@ export default function OrganzaBow({ opening }) {
         switchToCanvas();
         return;
       }
+      if (!painter && fallback.current) {
+        fallback.current.hidden = false;
+        return;
+      }
       refresh();
     };
     image.src = photoUrl;
@@ -549,6 +553,7 @@ export default function OrganzaBow({ opening }) {
     <>
       <img
         ref={fallback}
+        hidden
         className={styles.photo}
         data-opening={opening}
         src={photoUrl}

@@ -1,8 +1,7 @@
-import { pbkdf2Sync } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -13,10 +12,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * Groom's name first & 24.01.2027 even on static-only deployments (e.g. Netlify Drop).
  */
 function sideSpecificOgHtmlPlugin() {
+  let distDir;
   return {
     name: 'side-specific-og-html',
+    apply: 'build',
+    configResolved(config) {
+      if (config.build.write) {
+        distDir = path.resolve(config.root, config.build.outDir);
+      }
+    },
     closeBundle() {
-      const distDir = path.resolve(__dirname, 'dist');
+      if (!distDir) return;
       const indexPath = path.join(distDir, 'index.html');
       if (!fs.existsSync(indexPath)) return;
 
@@ -58,26 +64,9 @@ function sideSpecificOgHtmlPlugin() {
   };
 }
 
-function createAdminPinVerifier(mode) {
-  const pin = process.env.ADMIN_PIN ?? loadEnv(mode, __dirname, 'ADMIN_PIN').ADMIN_PIN;
-  if (!pin || !/^[0-9]+$/.test(pin)) return null;
-
-  const salt = 'wedding-admin-pin-v1';
-  const iterations = 210_000;
-  return {
-    digits: pin.length,
-    salt,
-    iterations,
-    fingerprint: pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex'),
-  };
-}
-
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   plugins: [react(), sideSpecificOgHtmlPlugin()],
-  define: {
-    __ADMIN_PIN_VERIFIER__: JSON.stringify(createAdminPinVerifier(mode)),
-  },
   server: {
     port: 5173,
     host: true,
@@ -100,4 +89,4 @@ export default defineConfig(({ mode }) => ({
       '.trycloudflare.com',
     ],
   },
-}));
+});

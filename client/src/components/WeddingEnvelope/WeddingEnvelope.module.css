@@ -8,6 +8,10 @@
   isolation: isolate;
 }
 
+.experience[data-phase='sealed'] {
+  background: radial-gradient(ellipse at 50% 48%, #ded3dd 0%, #cfc1ce 62%, #c0b1bf 100%);
+}
+
 .folioStage {
   position: absolute;
   inset: 0;
@@ -20,6 +24,12 @@
   z-index: 4;
   pointer-events: none;
   overflow: hidden;
+}
+
+/* Never expose the inner organza bow / silk veil while the outer envelope is still sealed (e.g. on page reload) */
+.experience[data-phase='sealed'] .silkVeilSystem {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .wrap {
@@ -36,6 +46,10 @@
   pointer-events: none;
   perspective: 1400px;
   perspective-origin: 50% 46%;
+}
+
+.experience[data-phase='sealed'][data-envelope-ready='false'] .envelopeShell {
+  opacity: 0;
 }
 
 .envelopePicture {
@@ -443,6 +457,7 @@
 }
 
 .guestBadge { transition: opacity 160ms ease; }
+.guestBadgeHidden { opacity: 0; }
 .experience[data-phase='opening'] .guestBadge,
 .experience[data-phase='opening'] .envelopeSparkles {
   opacity: 0;

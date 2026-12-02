@@ -1,10 +1,66 @@
-# Netlify configuration when base directory is set to "client"
+# Fallback Netlify config when base directory is temporarily set to "client".
+# IMPORTANT: For full-stack deployment (Frontend + Serverless Backend + Edge OG Meta)
+# on one Netlify site, leave "Base directory" blank (repository root) so root netlify.toml is used.
 
 [build]
   command = "npm run build"
   publish = "dist"
 
 [[redirects]]
+  from = "/api/admin/session/*"
+  to = "/.netlify/functions/admin-session/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/admin/session"
+  to = "/.netlify/functions/admin-session"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/rsvp/*"
+  to = "/.netlify/functions/rsvp/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/rsvp"
+  to = "/.netlify/functions/rsvp"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/cms/*"
+  to = "/.netlify/functions/cms/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/cms"
+  to = "/.netlify/functions/cms"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/health/*"
+  to = "/.netlify/functions/health/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/health"
+  to = "/.netlify/functions/health"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200
+
+[[headers]]
+  for = "/audio/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+    Accept-Ranges = "bytes"

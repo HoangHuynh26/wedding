@@ -87,6 +87,33 @@ export default async (request, context) => {
       ''
     ).trim();
 
+    let cms = null;
+    try {
+      const cmsRes = await fetch(`${url.origin}/api/cms/settings`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (cmsRes.ok) {
+        const cmsJson = await cmsRes.json();
+        cms = cmsJson?.settings || null;
+      }
+    } catch {
+      // Fall back to built-in defaults if DB endpoint times out
+    }
+
+    const bCms = cms?.bride || {};
+    const gCms = cms?.groom || {};
+    const bLoc = lang === 'vi' ? bCms : bCms?.i18n?.[lang] || {};
+    const gLoc = lang === 'vi' ? gCms : gCms?.i18n?.[lang] || {};
+    const seoAux = cms?.auxiliary?.[lang]?.seo || {};
+    const ogImgRaw = cms?.media?.hero_main?.src || '';
+    const ogImgAbsolute =
+      ogImgRaw && !ogImgRaw.startsWith('data:')
+        ? ogImgRaw.startsWith('http')
+          ? ogImgRaw
+          : `${url.origin}${ogImgRaw.startsWith('/') ? '' : '/'}${ogImgRaw}`
+        : '';
+
     let htmlLang = 'vi';
     let pageTitle = '';
     let ogTitle = '';
@@ -94,55 +121,77 @@ export default async (request, context) => {
 
     if (lang === 'en') {
       htmlLang = 'en';
+      const brideFull = bLoc.fullName || 'Nguyen Thi Thu Hien';
+      const groomFull = gLoc.fullName || 'Tran Le Dinh Huy';
+      const brideShort = bLoc.shortName || 'Thu Hien';
+      const groomShort = gLoc.shortName || 'Dinh Huy';
+      const brideDate = bCms.dateShort || '17.01.2027';
+      const groomDate = gCms.dateShort || '24.01.2027';
+      const groomHall = gLoc.venueHall || 'White Palace';
       const cleanEnGuest = guestRaw.replace(/^dear\s+/i, '').trim() || guestRaw;
       const greeting = cleanEnGuest ? `Dear ${cleanEnGuest}, ` : '';
       if (isGroomSide) {
-        pageTitle = "Groom's Wedding Invitation | Tran Le Dinh Huy & Nguyen Thi Thu Hien • 24.01.2027";
-        ogTitle = "Tran Le Dinh Huy & Nguyen Thi Thu Hien — Groom's Wedding Invitation";
-        ogDesc = `${greeting}Our family warmly invites you to the evening banquet celebrating the wedding of Dinh Huy and Thu Hien at White Palace from 17:30 PM on Sunday, January 24, 2027.`;
+        pageTitle = seoAux.groomPageTitle || `Groom's Wedding Invitation | ${groomFull} & ${brideFull} • ${groomDate}`;
+        ogTitle = `${groomFull} & ${brideFull} — ${gLoc.cardTitle || "Groom's Wedding Invitation"}`;
+        ogDesc = `${greeting}${seoAux.groomDescription || `Our family warmly invites you to the evening banquet celebrating the wedding of ${groomShort} and ${brideShort} at ${groomHall} (${groomDate}).`}`;
       } else {
-        pageTitle = "Bride's Wedding Invitation | Nguyen Thi Thu Hien & Tran Le Dinh Huy • 17.01.2027";
-        ogTitle = "Nguyen Thi Thu Hien & Tran Le Dinh Huy — Bride's Wedding Invitation";
-        ogDesc = `${greeting}Our family warmly invites you to the wedding celebration of Thu Hien and Dinh Huy at the bride's family home on Sunday, January 17, 2027.`;
+        pageTitle = seoAux.bridePageTitle || `Bride's Wedding Invitation | ${brideFull} & ${groomFull} • ${brideDate}`;
+        ogTitle = `${brideFull} & ${groomFull} — ${bLoc.cardTitle || "Bride's Wedding Invitation"}`;
+        ogDesc = `${greeting}${seoAux.brideDescription || `Our family warmly invites you to the wedding celebration of ${brideShort} and ${groomShort} (${brideDate}).`}`;
       }
     } else if (lang === 'zh') {
       htmlLang = 'zh-CN';
+      const brideFull = bLoc.fullName || '阮氏秋贤';
+      const groomFull = gLoc.fullName || '陈黎廷辉';
+      const brideShort = bLoc.shortName || '秋贤';
+      const groomShort = gLoc.shortName || '廷辉';
+      const brideDate = bCms.dateShort || '2027.01.17';
+      const groomDate = gCms.dateShort || '2027.01.24';
+      const groomHall = gLoc.venueHall || 'White Palace';
       if (isGroomSide) {
-        pageTitle = '新婚喜宴请柬｜陈黎廷辉 & 阮氏秋贤 · 2027.01.24';
-        ogTitle = '陈黎廷辉 & 阮氏秋贤 — 新婚喜宴请柬';
+        pageTitle = seoAux.groomPageTitle || `新婚喜宴请柬｜${groomFull} & ${brideFull} · ${groomDate}`;
+        ogTitle = `${groomFull} & ${brideFull} — ${gLoc.cardTitle || '新婚喜宴请柬'}`;
         ogDesc = guestRaw
-          ? `诚邀 ${guestRaw} 莅临 White Palace 参加廷辉与秋贤的新婚晚宴（2027年01月24日 17:30 PM）。`
-          : '诚邀您于2027年1月24日（星期日）17:30 PM 莅临 White Palace，参加廷辉与秋贤的新婚晚宴。';
+          ? `诚邀 ${guestRaw} 莅临 ${groomHall} 参加${groomShort}与${brideShort}的新婚晚宴（${groomDate}）。`
+          : (seoAux.groomDescription || `诚邀您莅临 ${groomHall}，参加${groomShort}与${brideShort}的新婚晚宴（${groomDate}）。`);
       } else {
-        pageTitle = '女方婚礼请柬｜阮氏秋贤 & 陈黎廷辉 · 2027.01.17';
-        ogTitle = '阮氏秋贤 & 陈黎廷辉 — 女方婚礼请柬';
+        pageTitle = seoAux.bridePageTitle || `女方婚礼请柬｜${brideFull} & ${groomFull} · ${brideDate}`;
+        ogTitle = `${brideFull} & ${groomFull} — ${bLoc.cardTitle || '女方婚礼请柬'}`;
         ogDesc = guestRaw
-          ? `诚邀 ${guestRaw} 莅临参加秋贤与廷辉的女方婚礼仪式暨喜宴（2027年01月17日 上午 11:20）。`
-          : '谨以满怀喜悦之心，我们全家诚邀您于 2027年01月17日 莅临女方府邸参加秋贤与廷辉的女方婚礼仪式暨喜宴。';
+          ? `诚邀 ${guestRaw} 莅临参加${brideShort}与${groomShort}的女方婚礼仪式暨喜宴（${brideDate}）。`
+          : (seoAux.brideDescription || `谨以满怀喜悦之心，我们全家诚邀您莅临参加${brideShort}与${groomShort}的女方婚礼仪式暨喜宴（${brideDate}）。`);
       }
     } else {
       htmlLang = 'vi';
+      const brideFull = bCms.fullName || 'Nguyễn Thị Thu Hiền';
+      const groomFull = gCms.fullName || 'Trần Lê Đình Huy';
+      const brideShort = bCms.shortName || 'Thu Hiền';
+      const groomShort = gCms.shortName || 'Đình Huy';
+      const brideDate = bCms.dateShort || '17.01.2027';
+      const groomDate = gCms.dateShort || '24.01.2027';
+      const groomHall = gCms.venueHall || 'Nhà Hàng White Palace';
       if (isGroomSide) {
-        pageTitle = 'Lễ Thành Hôn | Trần Lê Đình Huy & Nguyễn Thị Thu Hiền • 24.01.2027';
-        ogTitle = 'Trần Lê Đình Huy & Nguyễn Thị Thu Hiền — Thiệp Mời Lễ Thành Hôn';
+        pageTitle = seoAux.groomPageTitle || `Lễ Thành Hôn | ${groomFull} & ${brideFull} • ${groomDate}`;
+        ogTitle = `${groomFull} & ${brideFull} — ${gCms.cardTitle || 'Thiệp Mời Lễ Thành Hôn'}`;
         ogDesc = guestRaw
-          ? `Trân trọng kính mời ${guestRaw} đến dự tiệc mừng Lễ Thành Hôn của Đình Huy & Thu Hiền — 17:30 PM Chủ Nhật, 24.01.2027 tại Nhà Hàng White Palace.`
-          : 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Thành Hôn của Đình Huy & Thu Hiền — 17:30 PM Chủ Nhật, 24.01.2027 tại Nhà Hàng White Palace.';
+          ? `Trân trọng kính mời ${guestRaw} đến dự tiệc mừng ${gCms.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShort} & ${brideShort} — ${groomDate} tại ${groomHall}.`
+          : (seoAux.groomDescription || `Trân trọng kính mời Quý Khách đến dự tiệc mừng ${gCms.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShort} & ${brideShort} — ${groomDate} tại ${groomHall}.`);
       } else {
-        pageTitle = 'Lễ Vu Quy | Nguyễn Thị Thu Hiền & Trần Lê Đình Huy • 17.01.2027';
-        ogTitle = 'Nguyễn Thị Thu Hiền & Trần Lê Đình Huy — Thiệp Mời Lễ Vu Quy';
+        pageTitle = seoAux.bridePageTitle || `Lễ Vu Quy | ${brideFull} & ${groomFull} • ${brideDate}`;
+        ogTitle = `${brideFull} & ${groomFull} — ${bCms.cardTitle || 'Thiệp Mời Lễ Vu Quy'}`;
         ogDesc = guestRaw
-          ? `Trân trọng kính mời ${guestRaw} đến dự tiệc mừng Lễ Vu Quy của Thu Hiền & Đình Huy — Chủ Nhật, 17.01.2027.`
-          : 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Vu Quy của Thu Hiền & Đình Huy — Chủ Nhật, 17.01.2027.';
+          ? `Trân trọng kính mời ${guestRaw} đến dự tiệc mừng ${bCms.ceremonyTitle || 'Lễ Vu Quy'} của ${brideShort} & ${groomShort} — ${brideDate}.`
+          : (seoAux.brideDescription || `Trân trọng kính mời Quý Khách đến dự tiệc mừng ${bCms.ceremonyTitle || 'Lễ Vu Quy'} của ${brideShort} & ${groomShort} — ${brideDate}.`);
       }
     }
 
     const safePageTitle = escapeHtml(pageTitle);
     const safeOgTitle = escapeHtml(ogTitle);
     const safeOgDesc = escapeHtml(ogDesc);
+    const safeOgImg = ogImgAbsolute ? escapeHtml(ogImgAbsolute) : '';
 
     const html = await response.text();
-    const updatedHtml = html
+    let updatedHtml = html
       .replace(/<html\s+lang="[^"]*"/i, `<html lang="${htmlLang}"`)
       .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safePageTitle}</title>`)
       .replace(
@@ -165,6 +214,18 @@ export default async (request, context) => {
         /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
         `<meta name="twitter:description" content="${safeOgDesc}" />`
       );
+
+    if (safeOgImg) {
+      updatedHtml = updatedHtml
+        .replace(
+          /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:image" content="${safeOgImg}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:image" content="${safeOgImg}" />`
+        );
+    }
 
     const headers = new Headers(response.headers);
     headers.delete('content-length');

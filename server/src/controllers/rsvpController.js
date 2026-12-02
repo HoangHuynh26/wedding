@@ -20,7 +20,7 @@ function formatDateTimeICT(date) {
 
   const map = {};
   for (const part of parts) map[part.type] = part.value;
-  return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+  return `${map.day}/${map.month}/${map.year} - ${map.hour}:${map.minute}:${map.second}`;
 }
 
 async function readRsvpRecords() {
@@ -53,10 +53,26 @@ class RSVPController {
         fullName,
         invitationType = 'bride',
         language = 'vi',
+        sideId = '',
         side = invitationType === 'groom' ? 'Nhà Trai (Chú Rể)' : 'Nhà Gái (Cô Dâu)',
         message = '',
         attendance = true,
       } = req.body;
+
+      const normalizedSideAscii = String(side || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd');
+      const skipMake =
+        ['mutual', 'both'].includes(String(sideId || '').trim().toLowerCase()) ||
+        normalizedSideAscii.includes('ban chung') ||
+        normalizedSideAscii.includes('khach chung') ||
+        normalizedSideAscii.includes('ca hai') ||
+        normalizedSideAscii.includes('ca 2') ||
+        /\b(mutual|both)\b/i.test(String(side || '')) ||
+        /共同好友|双方/.test(String(side || ''));
 
       const key = `${invitationType}_${fullName.toLowerCase().trim()}_${String(side).toLowerCase().trim()}`;
       const now = new Date();
@@ -96,15 +112,17 @@ class RSVPController {
         return websiteConfirmation;
       })();
 
-      const sendToMakePromise = MakeService.sendRSVP({
-        fullName,
-        side,
-        invitationType,
-        language,
-        message,
-        attendance,
-        submittedAt,
-      });
+      const sendToMakePromise = skipMake
+        ? Promise.resolve({ delivered: false, skipped: true })
+        : MakeService.sendRSVP({
+            fullName,
+            side,
+            invitationType,
+            language,
+            message,
+            attendance,
+            submittedAt,
+          });
 
       const [, webhookResult] = await Promise.all([saveToWebsitePromise, sendToMakePromise]);
 
@@ -112,13 +130,19 @@ class RSVPController {
 
       return res.status(201).json({
         success: true,
-        message: 'RSVP confirmed on website and dispatched to Make.com.',
+        message: skipMake
+          ? 'RSVP confirmed on website (mutual guest — database only).'
+          : 'RSVP confirmed on website and dispatched to Make.com.',
         guest: {
           ...websiteConfirmation,
           message,
         },
         confirmation: websiteConfirmation,
-        webhookStatus: webhookResult.delivered ? 'delivered' : 'pending_or_logged',
+        webhookStatus: webhookResult.skipped
+          ? 'skipped'
+          : webhookResult.delivered
+            ? 'delivered'
+            : 'pending_or_logged',
       });
     } catch (error) {
       next(error);
@@ -137,6 +161,7 @@ class RSVPController {
         success: true,
         count: sanitized.length,
         recentGuests: sanitized,
+        persistent: true,
       });
     } catch (error) {
       next(error);

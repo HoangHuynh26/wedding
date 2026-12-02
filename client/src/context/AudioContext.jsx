@@ -1,278 +1,275 @@
 import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
 import { useLocation } from 'react-router-dom';
+import { getOpeningCatchUpTime, OPENING_CLIMAX_MS } from '../components/WeddingEnvelope/openingTiming';
+import { getOpeningClimax } from '../config/openingMusic';
 import weddingConfig from '../config/weddingConfig';
 import { resolveInvitationSide } from './LanguageContext';
 import { useCmsStore } from '../store/cmsStore';
 
 const AudioContext = createContext(null);
+const playlist = weddingConfig.playlist || [];
+const openingLengthSec = OPENING_CLIMAX_MS / 1000;
+const minimumPlaybackReadyState = 3; // HAVE_FUTURE_DATA
+const unavailableOpening = { status: 'failed', seconds: null, climaxSec: null };
+
+function ease(progress) {
+  const value = Math.max(0, Math.min(1, progress));
+  return value * value * (3 - 2 * value);
+}
+
+function configureOpening(run, source) {
+  run.climaxSec = getOpeningClimax(source);
+  run.startSec = run.climaxSec === null
+    ? 0
+    : Math.max(0, run.climaxSec - (run.reducedMotion ? 0 : openingLengthSec));
+  run.status = run.climaxSec === null ? 'failed' : 'pending';
+}
+
+function seekOpening(audio, run) {
+  if (!run) return;
+  try {
+    audio.currentTime = run.startSec;
+  } catch {
+    // Some browsers defer seeking until loadedmetadata.
+  }
+}
+
+function catchUpOpening(audio, run) {
+  if (!run || run.reducedMotion) return;
+  const target = getOpeningCatchUpTime({
+    elapsedMs: performance.now() - run.requestedAt,
+    seconds: audio.currentTime,
+    startSec: run.startSec,
+    climaxSec: run.climaxSec,
+  });
+  if (target === null) return;
+
+  // Reuse decoded/buffered data so recovering the lead-in does not add another request.
+  const buffered = audio.buffered;
+  for (let index = 0; index < buffered.length; index += 1) {
+    if (buffered.start(index) <= target && buffered.end(index) >= run.climaxSec + 0.2) {
+      try {
+        audio.currentTime = target;
+      } catch {
+        // The existing media time remains usable if the seek cannot be applied.
+      }
+      return;
+    }
+  }
+}
 
 export function AudioProvider({ children }) {
   const location = useLocation();
   const { settings: cms } = useCmsStore();
-  const playlist = weddingConfig.playlist || [];
   const isGroomSide = resolveInvitationSide(location.pathname, location.search) === 'groom';
   const configuredDefaultId =
     (isGroomSide ? cms?.music?.groomDefaultSongId : cms?.music?.brideDefaultSongId) ||
     cms?.music?.defaultSongId ||
-    weddingConfig.music?.id ||
-    'young-and-beautiful';
-  const defaultTrack =
-    playlist.find((s) => s.id === configuredDefaultId) || playlist[0] || weddingConfig.music;
-
-  // Resolve track from URL or default
-  const getTrackFromQuery = useCallback(() => {
-    try {
-      const searchParams = new URLSearchParams(location.search);
-      const songId = (
-        searchParams.get('music') ||
-        searchParams.get('song') ||
-        searchParams.get('track') ||
-        ''
-      ).trim().toLowerCase();
-
-      if (songId) {
-        const matched = playlist.find((s) => s.id.toLowerCase() === songId);
-        if (matched) return matched;
-      }
-    } catch {
-      // Fallback
-    }
-    return defaultTrack;
-  }, [location.search, playlist, defaultTrack]);
-
-  const [currentTrack, setCurrentTrack] = useState(getTrackFromQuery);
+    weddingConfig.music?.id;
+  const defaultTrack = playlist.find((song) => song.id === configuredDefaultId) ||
+    playlist[0] || weddingConfig.music;
+  const query = new URLSearchParams(location.search);
+  const requestedId = (query.get('music') || query.get('song') || query.get('track') || '').trim().toLowerCase();
+  const preferredTrack = playlist.find((song) => song.id.toLowerCase() === requestedId) || defaultTrack;
+  const [currentTrack, setCurrentTrack] = useState(preferredTrack);
   const [isPlaying, setIsPlaying] = useState(false);
   const audioRef = useRef(null);
-  const fadeRafRef = useRef(null);
-  const currentTrackRef = useRef(currentTrack);
-  const isPlayingRef = useRef(false);
-
-  useEffect(() => {
-    currentTrackRef.current = currentTrack;
-  }, [currentTrack]);
-
-  useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
+  const trackRef = useRef(preferredTrack);
+  const mediaRef = useRef({ source: '', fallbackUsed: false, playingRequested: false, requestId: 0 });
+  const openingRef = useRef(null);
+  const fadeRafRef = useRef(0);
 
   const stopFade = useCallback(() => {
-    if (fadeRafRef.current) {
-      cancelAnimationFrame(fadeRafRef.current);
-      fadeRafRef.current = null;
-    }
+    cancelAnimationFrame(fadeRafRef.current);
+    fadeRafRef.current = 0;
   }, []);
 
-  // Studio dynamic swell synced to audio.currentTime so pre-chorus builds gently (0..5.35s)
-  // and crests to 100% full climax volume right at 5.98s when the Bride & Groom names appear!
-  const rampVolume = useCallback((audio, from = 0.25, to = 1, durationMs = 1100, openingSwell = false) => {
+  const fadeIn = useCallback((audio, opening) => {
     stopFade();
-    try {
-      audio.volume = from;
-    } catch {
-      return;
-    }
-    const startedAt = performance.now();
-    const tick = (now) => {
-      if (audio.paused) {
-        fadeRafRef.current = null;
-        return;
-      }
-      if (openingSwell) {
-        const t = audio.currentTime || (now - startedAt) / 1000;
-        let targetVol = to;
-        if (t < 0.45) {
-          const p = Math.max(0, Math.min(1, t / 0.45));
-          targetVol = from + (0.78 - from) * (p * p * (3 - 2 * p));
-        } else if (t < 5.35) {
-          targetVol = 0.78;
-        } else if (t < 5.98) {
-          const p = Math.max(0, Math.min(1, (t - 5.35) / 0.63));
-          targetVol = 0.78 + (to - 0.78) * (p * p * (3 - 2 * p));
-        } else {
-          targetVol = to;
-        }
-        try {
-          audio.volume = targetVol;
-        } catch {
-          fadeRafRef.current = null;
-          return;
-        }
-        if (t < 6.05) {
-          fadeRafRef.current = requestAnimationFrame(tick);
-        } else {
-          fadeRafRef.current = null;
-        }
-        return;
-      }
+    const started = performance.now();
+    const synced = opening?.climaxSec != null && !opening.reducedMotion;
+    const from = synced ? 0.52 : opening?.reducedMotion ? 0.92 : 0.45;
+    const duration = opening?.reducedMotion ? 160 : 900;
 
-      const progress = Math.min(1, (now - startedAt) / durationMs);
-      const eased = progress * progress * (3 - 2 * progress);
+    function tick(now) {
+      if (audio.paused) return;
+      const musicTime = audio.currentTime;
+      let volume;
+      let complete;
+      if (synced) {
+        const intro = ease((musicTime - opening.startSec) / 0.45);
+        const swell = ease((musicTime - (opening.climaxSec - 0.65)) / 0.65);
+        volume = from + (0.78 - from) * intro + 0.22 * swell;
+        complete = musicTime >= opening.climaxSec;
+      } else {
+        const progress = (now - started) / duration;
+        volume = from + (1 - from) * ease(progress);
+        complete = progress >= 1;
+      }
       try {
-        audio.volume = from + (to - from) * eased;
+        audio.volume = volume;
       } catch {
-        fadeRafRef.current = null;
         return;
       }
-      if (progress < 1 && !audio.paused) {
-        fadeRafRef.current = requestAnimationFrame(tick);
-      } else {
-        fadeRafRef.current = null;
-      }
-    };
-    fadeRafRef.current = requestAnimationFrame(tick);
+      fadeRafRef.current = complete ? 0 : requestAnimationFrame(tick);
+    }
+    tick(started);
   }, [stopFade]);
 
-  // Initialize Audio instance once & eagerly buffer opening frames while envelope is sealed
+  const requestPlayback = useCallback(async (audio, opening) => {
+    const media = mediaRef.current;
+    media.playingRequested = true;
+    const requestId = ++media.requestId;
+    try {
+      // Call play synchronously from the click or key activation.
+      await audio.play();
+    } catch (error) {
+      if (requestId === media.requestId && error.name !== 'NotSupportedError') {
+        media.playingRequested = false;
+        if (opening) opening.status = 'failed';
+      }
+      return false;
+    }
+    if (requestId !== media.requestId) return false;
+    if (opening?.climaxSec != null) {
+      catchUpOpening(audio, opening);
+      opening.status = 'playing';
+    }
+    fadeIn(audio, opening);
+    setIsPlaying(true);
+    return true;
+  }, [fadeIn]);
+
+  const loadSource = useCallback((audio, source) => {
+    stopFade();
+    const media = mediaRef.current;
+    media.requestId += 1;
+    media.source = source;
+    audio.src = source;
+    audio.load();
+  }, [stopFade]);
+
   useEffect(() => {
     const audio = new Audio();
-    const initialTrack = getTrackFromQuery();
+    const media = mediaRef.current;
     audio.preload = 'auto';
     audio.loop = true;
-    audio.src = initialTrack?.src || defaultTrack.src;
-    try {
-      audio.load();
-    } catch {
-      // Ignore load errors before user interaction
-    }
+    audioRef.current = audio;
 
-    audio.onerror = () => {
-      console.warn('Primary music source failed, attempting fallback...');
-      const active = currentTrackRef.current;
-      const fallback = active?.fallbackSrc || defaultTrack.fallbackSrc;
-      if (fallback && audio.src !== fallback) {
-        audio.src = fallback;
-        audio.load();
-        if (isPlayingRef.current) {
-          audio.play().catch(() => {});
-        }
-      }
+    audio.onloadedmetadata = () => {
+      const opening = openingRef.current;
+      if (opening?.status === 'pending' && opening.startSec > 0) seekOpening(audio, opening);
     };
-
     audio.onplay = () => setIsPlaying(true);
     audio.onpause = () => setIsPlaying(false);
     audio.onended = () => setIsPlaying(false);
-
-    audioRef.current = audio;
+    audio.onerror = () => {
+      const opening = openingRef.current;
+      const fallback = trackRef.current?.fallbackSrc;
+      if (!fallback || media.fallbackUsed || media.source === fallback) {
+        media.playingRequested = false;
+        if (opening) opening.status = 'failed';
+        stopFade();
+        setIsPlaying(false);
+        return;
+      }
+      media.fallbackUsed = true;
+      if (opening) configureOpening(opening, fallback);
+      loadSource(audio, fallback);
+      seekOpening(audio, opening);
+      if (media.playingRequested) void requestPlayback(audio, opening);
+    };
+    media.fallbackUsed = false;
+    loadSource(audio, trackRef.current.src);
 
     return () => {
+      media.requestId += 1;
+      media.playingRequested = false;
       stopFade();
+      audio.onloadedmetadata = null;
+      audio.onplay = null;
+      audio.onpause = null;
+      audio.onended = null;
+      audio.onerror = null;
       audio.pause();
-      audio.src = '';
+      audio.removeAttribute('src');
+      audio.load();
+      audioRef.current = null;
     };
-  }, []); // Run once on mount
+  }, [loadSource, requestPlayback, stopFade]);
 
-  // Sync track when query parameter changes (e.g. visiting a link with ?music=...)
-  useEffect(() => {
-    const targetTrack = getTrackFromQuery();
-    if (targetTrack && targetTrack.id !== currentTrack?.id) {
-      setCurrentTrack(targetTrack);
-      if (audioRef.current) {
-        const wasPlaying = isPlaying;
-        audioRef.current.src = targetTrack.src;
-        audioRef.current.load();
-        if (wasPlaying) {
-          audioRef.current.play().catch((err) => {
-            console.warn('Playback on track change prevented:', err);
-          });
-        }
-      }
+  const selectTrack = useCallback((track, autoPlay) => {
+    const audio = audioRef.current;
+    trackRef.current = track;
+    setCurrentTrack(track);
+    openingRef.current = null;
+    mediaRef.current.fallbackUsed = false;
+    mediaRef.current.playingRequested = false;
+    if (audio) {
+      loadSource(audio, track.src);
+      if (autoPlay) void requestPlayback(audio, null);
     }
-  }, [location.search, getTrackFromQuery, currentTrack?.id, isPlaying]);
+  }, [loadSource, requestPlayback]);
+
+  useEffect(() => {
+    // Keep the chosen source through the opening if CMS defaults arrive late.
+    if (openingRef.current?.locationKey === location.key || trackRef.current.id === preferredTrack.id) return;
+    selectTrack(preferredTrack, mediaRef.current.playingRequested);
+  }, [location.key, preferredTrack, selectTrack]);
 
   const changeTrack = useCallback((trackOrId, autoPlay = true) => {
-    let newTrack = trackOrId;
-    if (typeof trackOrId === 'string') {
-      newTrack = playlist.find((s) => s.id.toLowerCase() === trackOrId.toLowerCase()) || defaultTrack;
-    }
-    if (!newTrack) return;
+    const track = typeof trackOrId === 'string'
+      ? playlist.find((song) => song.id.toLowerCase() === trackOrId.toLowerCase()) || defaultTrack
+      : trackOrId;
+    if (track) selectTrack(track, autoPlay);
+  }, [defaultTrack, selectTrack]);
 
-    setCurrentTrack(newTrack);
-    if (audioRef.current) {
-      audioRef.current.src = newTrack.src;
-      audioRef.current.load();
-      if (autoPlay) {
-        audioRef.current
-          .play()
-          .then(() => setIsPlaying(true))
-          .catch((err) => {
-            console.warn('Playback prevented by browser policy:', err);
-          });
-      }
+  const playOpeningAudio = useCallback(({ reducedMotion = false } = {}) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const opening = { reducedMotion, locationKey: location.key, requestedAt: performance.now() };
+    configureOpening(opening, mediaRef.current.source);
+    openingRef.current = opening;
+    seekOpening(audio, opening);
+    try {
+      audio.volume = reducedMotion ? 0.92 : 0.52;
+    } catch {
+      // Playback still works on devices that use hardware volume.
     }
-  }, [playlist, defaultTrack]);
+    void requestPlayback(audio, opening);
+  }, [location.key, requestPlayback]);
 
-  const playAudio = async (options = {}) => {
-    const {
-      fromStart = false,
-      startAtSec = 0,
-      fadeMs = 900,
-      syncWithTimestamp = null,
-    } = options || {};
-    if (audioRef.current) {
-      try {
-        if (fromStart) {
-          try {
-            audioRef.current.currentTime = Math.max(0, startAtSec);
-          } catch {
-            // Ignore seek before metadata is loaded
-          }
-        }
-        await audioRef.current.play();
-        if (fromStart && typeof syncWithTimestamp === 'number') {
-          const driftSec = (performance.now() - syncWithTimestamp) / 1000;
-          if (driftSec > 0.05 && driftSec < 3.5) {
-            const targetTime = Math.max(0, startAtSec + driftSec);
-            const buf = audioRef.current.buffered;
-            const hasBuffer =
-              buf && buf.length > 0 && buf.end(buf.length - 1) >= targetTime + 0.35;
-            if (hasBuffer) {
-              try {
-                audioRef.current.currentTime = targetTime;
-              } catch {
-                // Ignore seek failure
-              }
-            }
-          }
-        }
-        const useOpeningSwell = fromStart && startAtSec === 0;
-        rampVolume(
-          audioRef.current,
-          useOpeningSwell ? 0.52 : fromStart ? 0.65 : 0.45,
-          1,
-          fadeMs,
-          useOpeningSwell
-        );
-        setIsPlaying(true);
-        return true;
-      } catch (err) {
-        console.warn('Audio playback failed or prevented by browser:', err);
-        return false;
-      }
-    }
-    return false;
+  const getOpeningPlayback = useCallback(() => {
+    const audio = audioRef.current;
+    const opening = openingRef.current;
+    if (!audio || !opening || opening.status === 'failed') return unavailableOpening;
+    const ready = opening.status === 'playing' && !audio.paused && !audio.seeking &&
+      !audio.muted && audio.readyState >= minimumPlaybackReadyState &&
+      audio.currentTime >= opening.startSec;
+    return {
+      status: ready ? 'playing' : 'pending',
+      seconds: ready ? audio.currentTime : null,
+      climaxSec: opening.climaxSec,
+    };
+  }, []);
+
+  const playAudio = () => {
+    const audio = audioRef.current;
+    return audio ? requestPlayback(audio, null) : Promise.resolve(false);
   };
 
   const pauseAudio = () => {
+    mediaRef.current.requestId += 1;
+    mediaRef.current.playingRequested = false;
     stopFade();
-    if (audioRef.current) {
-      audioRef.current.pause();
-      setIsPlaying(false);
-    }
+    audioRef.current?.pause();
+    setIsPlaying(false);
   };
 
   const toggleAudio = () => {
-    if (isPlaying) {
-      pauseAudio();
-    } else {
-      playAudio();
-    }
+    if (isPlaying) pauseAudio();
+    else void playAudio();
   };
-
-  const getPlaybackTime = useCallback(() => {
-    const a = audioRef.current;
-    if (!a || a.paused) return null;
-    return typeof a.currentTime === 'number' ? a.currentTime : null;
-  }, []);
 
   return (
     <AudioContext.Provider
@@ -282,9 +279,10 @@ export function AudioProvider({ children }) {
         playlist,
         changeTrack,
         playAudio,
+        playOpeningAudio,
         pauseAudio,
         toggleAudio,
-        getPlaybackTime,
+        getOpeningPlayback,
       }}
     >
       {children}
@@ -294,9 +292,7 @@ export function AudioProvider({ children }) {
 
 export function useAudio() {
   const context = useContext(AudioContext);
-  if (!context) {
-    throw new Error('useAudio must be used within an AudioProvider');
-  }
+  if (!context) throw new Error('useAudio must be used within an AudioProvider');
   return context;
 }
 
