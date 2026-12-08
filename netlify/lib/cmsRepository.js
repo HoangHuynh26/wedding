@@ -1126,7 +1126,29 @@ function canonicalInviterToken(rawInviter = '', profilesBySide = {}) {
   return `custom:${norm}`;
 }
 
-async function verifyInvitationInDb({ side = 'bride', guestName = '', inviter = '', lang = 'vi', songId = '' }) {
+const INVITATION_ID_PATTERN = '^inv_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
+const INVITATION_ID_RE = new RegExp(INVITATION_ID_PATTERN);
+
+async function getPersonalizedInvitationById({ inviteId, side }) {
+  if (typeof inviteId !== 'string' || !INVITATION_ID_RE.test(inviteId)) return null;
+  if (side !== 'bride' && side !== 'groom') return null;
+  const { rows } = await query(
+    `SELECT to_jsonb(card) AS record FROM wedding_cms_invitations AS card WHERE id = $1 AND side = $2`,
+    [inviteId, side]
+  );
+  const record = rows[0]?.record;
+  if (!record) return null;
+  return {
+    id: inviteId,
+    side,
+    guestName: String(record.guest_name ?? record.invitation?.guestName ?? '').trim(),
+    inviter: String(record.inviter ?? record.invitation?.inviter ?? '').trim(),
+    lang: record.lang || record.invitation?.lang || 'vi',
+    songId: record.song_id || record.invitation?.songId || '',
+  };
+}
+
+async function verifyInvitationInDb({ side = 'bride', guestName = '', inviter = '', lang = 'vi', songId = '', inviteId }) {
   const cleanSide = side === 'groom' ? 'groom' : 'bride';
   const cleanGuest = String(guestName || '').trim();
   const cleanInviter = String(inviter || '').trim();
@@ -1148,21 +1170,31 @@ async function verifyInvitationInDb({ side = 'bride', guestName = '', inviter = 
     profilesBySide = {};
   }
 
+  if (inviteId !== undefined) {
+    const card = await getPersonalizedInvitationById({ inviteId, side: cleanSide });
+    return Boolean(
+      card &&
+      card.guestName.toLowerCase() === cleanGuest.toLowerCase() &&
+      canonicalInviterToken(card.inviter, profilesBySide) === canonicalInviterToken(cleanInviter, profilesBySide) &&
+      card.lang === cleanLang &&
+      (!cleanSong || !card.songId || card.songId.toLowerCase() === cleanSong)
+    );
+  }
+
   let rows = [];
   try {
     const res = await query(
       `SELECT side, guest_name, inviter, lang, song_id, invitation
        FROM wedding_cms_invitations
-       WHERE side = $1 AND lower(btrim(guest_name)) = lower(btrim($2))
-       LIMIT 25`,
-      [cleanSide, cleanGuest]
+       WHERE side = $1 AND lower(btrim(guest_name)) = lower(btrim($2)) AND id !~ $3`,
+      [cleanSide, cleanGuest, INVITATION_ID_PATTERN]
     );
     rows = res.rows;
   } catch (error) {
     if (error.code === '42703') {
       const res = await query(
-        `SELECT side, invitation FROM wedding_cms_invitations WHERE side = $1 LIMIT 500`,
-        [cleanSide]
+        `SELECT side, invitation FROM wedding_cms_invitations WHERE side = $1 AND id !~ $2`,
+        [cleanSide, INVITATION_ID_PATTERN]
       );
       rows = res.rows
         .map((r) => ({
@@ -1217,4 +1249,5 @@ module.exports = {
   saveInvitation,
   deleteInvitations,
   verifyInvitationInDb,
+  getPersonalizedInvitationById,
 };

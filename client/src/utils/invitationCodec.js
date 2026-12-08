@@ -131,7 +131,8 @@ export function repairCorruptedParam(value = '', rawQuery = '', paramKeys = []) 
 /**
  * Populate URLSearchParams with 100% ASCII-safe personalized invitation parameters.
  */
-export function setSafeInvitationParams(params, { guestName = '', inviter = '', songId = '', lang = '' }) {
+export function setSafeInvitationParams(params, { inviteId = '', guestName = '', inviter = '', songId = '', lang = '' }) {
+  if (inviteId) params.set('inviteId', inviteId);
   const cleanGuest = String(guestName || '').trim();
   const cleanInviter = String(inviter || '').trim();
 
@@ -220,7 +221,10 @@ const INVITATION_PARAM_KEYS = new Set([
   'locale',
   'side',
   'preview',
+  'inviteid',
 ]);
+
+const INVITATION_ID_RE = /^inv_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const TRACKING_PARAM_RE =
   /^(utm_[a-z0-9_]+|fbclid|gclid|wbraid|gbraid|ttclid|twclid|msclkid|li_fat_id|igshid|zarsrc|zdlink|_gl|_ga)$/i;
@@ -236,6 +240,9 @@ function isSingleInvitationParamValid(rawKey, rawVal, validSongIds) {
   const val = String(rawVal || '').trim();
   if (!val) return false;
 
+  if (key === 'inviteid') {
+    return rawKey === 'inviteId' && INVITATION_ID_RE.test(rawVal);
+  }
   if (key === 'lang' || key === 'language' || key === 'locale') {
     return VALID_LANG_PARAM_RE.test(val);
   }
@@ -266,6 +273,8 @@ export function validateInvitationSearch(search = '', playlist = []) {
     const validSongIds = new Set(
       (playlist || []).map((s) => String(s?.id || '').trim().toLowerCase()).filter(Boolean)
     );
+
+    if (params.getAll('inviteId').length > 1) return { isValid: false, invalidKey: 'inviteId' };
 
     for (const [rawKey, rawVal] of params.entries()) {
       if (!isSingleInvitationParamValid(rawKey, rawVal, validSongIds)) {

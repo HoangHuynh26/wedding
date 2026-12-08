@@ -518,6 +518,68 @@ function downloadCsv(filename, headers, rows) {
   URL.revokeObjectURL(url);
 }
 
+function normalizeGuestName(value) {
+  return String(value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+const inviteIdPattern = /^inv_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function createInvitationId() {
+  if (globalThis.crypto.randomUUID) return `inv_${globalThis.crypto.randomUUID()}`;
+
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `inv_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function withInvitationId(baseGuestUrl, id) {
+  const url = new URL(baseGuestUrl);
+  url.searchParams.set('inviteId', id);
+  return url.toString();
+}
+
+function getConfirmedInvitationIds(side, sideInvitations, rsvps) {
+  const latestById = new Map();
+  const latestLegacyByName = new Map();
+  for (const rsvp of rsvps) {
+    if (rsvp.invitationType !== side) continue;
+    const byIdentity = rsvp.invitationId ? latestById : latestLegacyByName;
+    const key = rsvp.invitationId || normalizeGuestName(rsvp.fullName);
+    if (!key) continue;
+
+    const submittedAt = Date.parse(rsvp.submittedAt) || 0;
+    const previous = byIdentity.get(key);
+    if (!previous || submittedAt > previous.submittedAt) {
+      byIdentity.set(key, { submittedAt, attendance: rsvp.attendance });
+    }
+  }
+
+  const invitationCountsByName = new Map();
+  for (const item of sideInvitations) {
+    const name = normalizeGuestName(item.guestName);
+    invitationCountsByName.set(name, (invitationCountsByName.get(name) || 0) + 1);
+  }
+
+  const confirmedIds = new Set();
+  for (const item of sideInvitations) {
+    const directRsvp = latestById.get(item.id);
+    if (directRsvp) {
+      if (directRsvp.attendance === true) confirmedIds.add(item.id);
+      continue;
+    }
+    if (inviteIdPattern.test(item.id)) continue;
+
+    const name = normalizeGuestName(item.guestName);
+    const legacyRsvp = latestLegacyByName.get(name);
+    if (invitationCountsByName.get(name) === 1 && legacyRsvp?.attendance === true) {
+      confirmedIds.add(item.id);
+    }
+  }
+  return confirmedIds;
+}
+
 function isMutualRsvpRecord(item) {
   if (!item) return false;
   if (item.makeStatus === 'skipped') return true;
@@ -1502,6 +1564,8 @@ export default function Admin() {
   });
   const guestInputRef = useRef(null);
   const qrRef = useRef(null);
+  const explicitlyCreatedInvitationIds = useRef(new Set());
+  const [latestInvitation, setLatestInvitation] = useState(null);
 
   const activePresetIdx = presetIdxBySide[guestCardSide] ?? 0;
   const customInviter = customInviterBySide[guestCardSide];
@@ -1551,7 +1615,7 @@ export default function Admin() {
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin : 'https://wedding.dinhhuy-thuhien.love';
 
-  const generatedUrl = useMemo(() => {
+  const baseGuestUrl = useMemo(() => {
     if (!guestName.trim()) return '';
     const params = new URLSearchParams();
     setSafeInvitationParams(params, {
@@ -1563,6 +1627,9 @@ export default function Admin() {
     const routePath = guestCardSide === 'groom' ? '/chu-re' : '/';
     return `${baseUrl}${routePath}?${params.toString()}`;
   }, [guestName, activeInviter, selectedSongId, selectedLang, baseUrl, guestCardSide]);
+  const draftId = useMemo(() => (baseGuestUrl ? createInvitationId() : ''), [baseGuestUrl]);
+  const invitationId = latestInvitation?.draftId === draftId ? latestInvitation.id : draftId;
+  const generatedUrl = invitationId ? withInvitationId(baseGuestUrl, invitationId) : '';
 
   const handleAddPrefix = (prefix) => {
     const isZhSuffix = selectedLang === 'zh' && ZH_SUFFIX_HONORIFICS.has(prefix);
@@ -1591,7 +1658,8 @@ export default function Admin() {
     });
   };
 
-  const buildCurrentGuestPayload = () => ({
+  const buildCurrentGuestPayload = (id = invitationId, url = generatedUrl) => ({
+    id,
     side: guestCardSide,
     guestName: guestName.trim(),
     inviter: activeInviter,
@@ -1601,19 +1669,24 @@ export default function Admin() {
     songId: activeSong.id,
     songTitle: activeSong.title,
     songArtist: activeSong.artist,
-    url: generatedUrl,
+    url,
   });
 
   const handleCreateAndCopyLink = async () => {
     if (!generatedUrl || !guestName.trim()) return;
+    const id = explicitlyCreatedInvitationIds.current.has(invitationId) ? createInvitationId() : invitationId;
+    const url = withInvitationId(baseGuestUrl, id);
+    if (id !== invitationId) setLatestInvitation({ draftId, id });
+    explicitlyCreatedInvitationIds.current.add(id);
+
     let copied = false;
     try {
-      await navigator.clipboard.writeText(generatedUrl);
+      await navigator.clipboard.writeText(url);
       copied = true;
     } catch {
       copied = false;
     }
-    const created = await recordCreatedInvitation(buildCurrentGuestPayload());
+    const created = await recordCreatedInvitation(buildCurrentGuestPayload(id, url));
     if (created.syncedToDb) {
       showToast(
         copied
@@ -1633,7 +1706,7 @@ export default function Admin() {
     e.preventDefault();
     if (!generatedUrl || !guestName.trim()) return;
     const previewWin = window.open('about:blank', '_blank');
-    if (!invitations.some((x) => x.url === generatedUrl && x.syncedToDb !== false)) {
+    if (!invitations.some((x) => x.id === invitationId && x.syncedToDb !== false)) {
       const created = await recordCreatedInvitation(buildCurrentGuestPayload());
       if (created.syncedToDb) {
         showToast(`Đã tạo thiệp của "${guestName.trim()}" & mở xem thử!`);
@@ -1689,7 +1762,7 @@ export default function Admin() {
 
     try {
       await navigator.clipboard.writeText(msg);
-      if (!invitations.some((x) => x.url === generatedUrl)) {
+      if (!invitations.some((x) => x.id === invitationId && x.syncedToDb !== false)) {
         const created = await recordCreatedInvitation(buildCurrentGuestPayload());
         showToast(
           created.syncedToDb
@@ -1766,7 +1839,7 @@ export default function Admin() {
         ...meta,
       });
       triggerQrCardFileDownload(cardDataUrl, guestCardSide, guestName, selectedLang);
-      if (generatedUrl && guestName.trim() && !invitations.some((x) => x.url === generatedUrl)) {
+      if (generatedUrl && guestName.trim() && !invitations.some((x) => x.id === invitationId && x.syncedToDb !== false)) {
         void recordCreatedInvitation(buildCurrentGuestPayload());
       }
       showToast(
@@ -1809,6 +1882,7 @@ export default function Admin() {
 
   // ── Created Invitations Filtering & Pagination (Scoped Strictly to Active Bride / Groom Guest Page) ──
   const [invSearch, setInvSearch] = useState('');
+  const [invStatusFilter, setInvStatusFilter] = useState('all');
   const [invInviterFilter, setInvInviterFilter] = useState('all');
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(30);
@@ -1816,6 +1890,7 @@ export default function Admin() {
   useEffect(() => {
     setInvPage(1);
     setInvSearch('');
+    setInvStatusFilter('all');
     setInvInviterFilter('all');
     setGuestMusicPage(1);
   }, [guestCardSide]);
@@ -1827,6 +1902,11 @@ export default function Admin() {
         return itemSide === guestCardSide;
       }),
     [invitations, guestCardSide]
+  );
+
+  const confirmedInvitationIds = useMemo(
+    () => getConfirmedInvitationIds(guestCardSide, sideInvitations, rsvps),
+    [guestCardSide, sideInvitations, rsvps]
   );
 
   const inviterFilterOptions = useMemo(() => {
@@ -1842,6 +1922,8 @@ export default function Admin() {
   const filteredInvitations = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
     return sideInvitations.filter((item) => {
+      const status = confirmedInvitationIds.has(item.id) ? 'confirmed' : 'unconfirmed';
+      if (invStatusFilter !== 'all' && status !== invStatusFilter) return false;
       const canonicalVi = localizeInviterName(item.inviter || '', 'vi', settings);
       const displayInviter = localizeInviterName(item.inviter || '', item.lang || 'vi', settings);
       if (invInviterFilter !== 'all' && canonicalVi !== invInviterFilter) {
@@ -1853,7 +1935,7 @@ export default function Admin() {
       }
       return true;
     });
-  }, [sideInvitations, invInviterFilter, invSearch, settings]);
+  }, [sideInvitations, confirmedInvitationIds, invStatusFilter, invInviterFilter, invSearch, settings]);
 
   const totalInvPages = Math.max(1, Math.ceil(filteredInvitations.length / invPageSize));
   const safeInvPage = Math.min(invPage, totalInvPages);
@@ -5402,7 +5484,7 @@ export default function Admin() {
                           [
                             'STT',
                             'Tên khách mời',
-                            'Bên thiệp',
+                            'Trạng thái',
                             'Người mời',
                             'Ngôn ngữ',
                             'Nhạc nền',
@@ -5412,7 +5494,7 @@ export default function Admin() {
                           filteredInvitations.map((x, idx) => [
                             idx + 1,
                             x.guestName,
-                            guestCardSide === 'groom' ? 'Nhà Trai (24/01)' : 'Nhà Gái (17/01)',
+                            confirmedInvitationIds.has(x.id) ? 'Đã xác nhận' : '',
                             localizeInviterName(x.inviter, x.lang || 'vi', settings),
                             x.langLabel || x.lang,
                             `${x.songTitle || ''} - ${x.songArtist || ''}`,
@@ -5476,6 +5558,20 @@ export default function Admin() {
                   </div>
 
                   <select
+                    className={`${styles.invFilterSelect} ${styles.invStatusSelect}`}
+                    value={invStatusFilter}
+                    aria-label="Lọc theo trạng thái"
+                    onChange={(e) => {
+                      setInvStatusFilter(e.target.value);
+                      setInvPage(1);
+                    }}
+                  >
+                    <option value="all">Trạng thái: Tất cả</option>
+                    <option value="confirmed">Đã xác nhận</option>
+                    <option value="unconfirmed">Chưa xác nhận</option>
+                  </select>
+
+                  <select
                     className={styles.invFilterSelect}
                     value={invInviterFilter}
                     aria-label="Lọc theo người mời"
@@ -5505,9 +5601,9 @@ export default function Admin() {
                       <table className={styles.dataTable}>
                         <thead>
                           <tr>
-                            <th style={{ width: 52 }}>#</th>
+                            <th style={{ width: 52 }}>STT</th>
                             <th>Khách mời</th>
-                            <th>Bên thiệp</th>
+                            <th>Trạng thái</th>
                             <th>Người mời</th>
                             <th>Ngôn ngữ</th>
                             <th>Nhạc nền</th>
@@ -5518,9 +5614,10 @@ export default function Admin() {
                         <tbody>
                           {pagedInvitations.map((item, idx) => {
                             const rowNum = (safeInvPage - 1) * invPageSize + idx + 1;
+                            const isConfirmed = confirmedInvitationIds.has(item.id);
                             return (
                               <tr key={item.id}>
-                                <td data-label="#">{rowNum}</td>
+                                <td data-label="STT">{rowNum}</td>
                                 <td data-label="Khách mời">
                                   <strong>{item.guestName}</strong>
                                   {item.syncedToDb === false && (
@@ -5529,16 +5626,8 @@ export default function Admin() {
                                     </span>
                                   )}
                                 </td>
-                                <td data-label="Bên thiệp">
-                                  <span
-                                    className={
-                                      item.side === 'groom'
-                                        ? styles.sideBadgeGroom
-                                        : styles.sideBadgeBride
-                                    }
-                                  >
-                                    {item.side === 'groom' ? '🤵 Nhà Trai' : '👰 Nhà Gái'}
-                                  </span>
+                                <td data-label="Trạng thái" className={styles.invStatusCell}>
+                                  {isConfirmed && <span className={styles.statusActivePill}>Đã xác nhận</span>}
                                 </td>
                                 <td data-label="Người mời">
                                   {localizeInviterName(item.inviter, item.lang || 'vi', settings)}

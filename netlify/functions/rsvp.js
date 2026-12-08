@@ -8,6 +8,7 @@ const {
   parseJsonBody,
 } = require('../lib/netlifyBackend');
 const { getAdminSession } = require('../lib/adminAuth');
+const { getPersonalizedInvitationById } = require('../lib/cmsRepository');
 const {
   countPendingMake,
   deliverMake,
@@ -38,13 +39,18 @@ async function handleSubmission(body) {
   if (typeof body.location === 'string' && body.location.trim().length > 100) {
     return failure(400, 'Location cannot exceed 100 characters.');
   }
+  if (body.inviteId !== undefined) {
+    const card = await getPersonalizedInvitationById({ inviteId: body.inviteId, side: rsvp.invitationType });
+    if (!card) return failure(400, 'Invalid invitation ID.');
+    rsvp.invitationId = card.id;
+  }
   const submissionId = body.submissionId;
   if (submissionId !== undefined && (typeof submissionId !== 'string' || !submissionIdPattern.test(submissionId))) {
     return failure(400, 'Invalid RSVP submission ID.');
   }
   // Sequential RSVP flow: 1) Send to Make.com webhook FIRST -> 2) Save to Neon PostgreSQL SECOND
   const { row, duplicate } = await saveRsvp(rsvp, submissionId?.toLowerCase());
-  if (!row) return failure(409, 'This RSVP ID was used for a different submission.');
+  if (!row) return failure(409, 'This invitation or RSVP ID already has a different confirmation.');
 
   const confirmation = toConfirmation(row);
   const skippedMake = confirmation.makeStatus === 'skipped';
