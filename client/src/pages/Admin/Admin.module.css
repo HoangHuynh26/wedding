@@ -2024,6 +2024,10 @@
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
+.invStatusSelect {
+  min-width: 155px;
+}
+
 .invFilterSelect:hover {
   border-color: #b7d6f8;
   background: #ffffff;
@@ -2871,6 +2875,10 @@
     padding: 0.34rem 0;
     border-bottom: 1px dashed #ebf2fa;
     text-align: right;
+  }
+
+  .dataTable tbody td.invStatusCell:empty {
+    display: none;
   }
 
   .dataTable tbody td::before {

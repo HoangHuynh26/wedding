@@ -54,6 +54,7 @@ export default function WeddingExperience() {
     inviterName,
     songId,
     lang: urlLang,
+    inviteId,
   } = useInvitationParams();
   const activeTheme = themeConfig || weddingConfig.theme;
   const themeStyle = {
@@ -80,7 +81,7 @@ export default function WeddingExperience() {
     new URLSearchParams(search).get('preview') === '1';
 
   const requiresGuestDbVerification =
-    isQueryValid && !isPreviewEmbed && Boolean(guestName || inviterName);
+    isQueryValid && !isPreviewEmbed && Boolean(guestName || inviterName || inviteId);
 
   const [guestDbState, setGuestDbState] = useState(() => {
     if (!requiresGuestDbVerification) return 'valid';
@@ -90,6 +91,7 @@ export default function WeddingExperience() {
       inviterName,
       lang: urlLang,
       songId,
+      inviteId,
     })
       ? 'valid'
       : 'checking';
@@ -108,6 +110,7 @@ export default function WeddingExperience() {
       inviterName,
       lang: urlLang,
       songId,
+      inviteId,
     });
     setGuestDbState(cachedValid ? 'valid' : 'checking');
 
@@ -117,6 +120,7 @@ export default function WeddingExperience() {
       inviterName,
       lang: urlLang,
       songId,
+      inviteId,
     })
       .then((valid) => {
         if (!cancelled) {
@@ -132,7 +136,7 @@ export default function WeddingExperience() {
     return () => {
       cancelled = true;
     };
-  }, [requiresGuestDbVerification, side, guestName, inviterName, urlLang, songId]);
+  }, [requiresGuestDbVerification, side, guestName, inviterName, urlLang, songId, inviteId]);
 
   const [phase, setPhase] = useState(() => (destination || isPreviewEmbed ? 'open' : 'sealed'));
   const [belowFoldMounted, setBelowFoldMounted] = useState(() =>
@@ -426,7 +430,7 @@ export default function WeddingExperience() {
 
           {/* Wedding Album, RSVP & Footer (harmonized in Mauve Couture Palette) */}
           <Gallery />
-          <RSVP />
+          <RSVP key={JSON.stringify([side, inviteId, guestName, inviterName, isPreviewEmbed])} />
           <Footer />
         </>
       )}

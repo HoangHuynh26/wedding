@@ -58,6 +58,7 @@ function toConfirmation(row) {
   const submittedAt = new Date(row.submitted_at);
   return {
     id: row.id,
+    invitationId: row.invitation_id || null,
     fullName: row.full_name,
     side: row.side,
     invitationType: row.invitation_type,
@@ -155,17 +156,18 @@ async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeR
     ? new Date(Date.now() + 60_000)
     : submittedAt;
   const deliveredAt = makeResult.accepted ? new Date() : null;
+  const linked = Boolean(rsvp.invitationId);
 
   try {
     const result = await db.query(
       `INSERT INTO wedding_rsvps (
          id, full_name, side, invitation_type, language, attendance, submitted_at,
          request_fingerprint, make_status, message, make_attempts,
-         next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status
+         next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status${linked ? ', invitation_id' : ''}
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15${linked ? ', $16' : ''})
        ON CONFLICT (id) DO NOTHING
-       RETURNING ${confirmationColumns}`,
+       RETURNING ${confirmationColumns}${linked ? ', invitation_id' : ''}`,
       [
         id,
         rsvp.fullName,
@@ -182,11 +184,12 @@ async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeR
         deliveredAt,
         makeResult.attemptedAt,
         makeResult.httpStatus,
+        ...(linked ? [rsvp.invitationId] : []),
       ]
     );
     return result.rows[0];
   } catch (error) {
-    if (error.code === '42703' || (error.code === '23514' && makeStatus === 'skipped')) {
+    if (!linked && (error.code === '42703' || (error.code === '23514' && makeStatus === 'skipped'))) {
       const compatStatus = error.code === '23514' ? 'legacy' : makeStatus;
       const result = await db.query(
         `INSERT INTO wedding_rsvps (
@@ -219,6 +222,51 @@ async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeR
   }
 }
 
+async function submitInvitationRsvp(rsvp, submissionId, fingerprint) {
+  const db = await connectWithRetry();
+  try {
+    await db.query('BEGIN');
+    const card = await db.query(
+      'SELECT id FROM wedding_cms_invitations WHERE id = $1 AND side = $2 FOR UPDATE',
+      [rsvp.invitationId, rsvp.invitationType]
+    );
+    if (card.rows.length === 0) {
+      await db.query('ROLLBACK');
+      return { row: null, duplicate: false };
+    }
+
+    const existing = await db.query(
+      `SELECT ${confirmationColumns}, invitation_id, request_fingerprint
+       FROM wedding_rsvps WHERE invitation_id = $1`,
+      [rsvp.invitationId]
+    );
+    const previous = existing.rows[0];
+    if (previous) {
+      await db.query('COMMIT');
+      return { row: previous.request_fingerprint === fingerprint ? previous : null, duplicate: true };
+    }
+
+    const id = submissionId || randomUUID();
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [id]);
+    const usedId = await db.query('SELECT id FROM wedding_rsvps WHERE id = $1', [id]);
+    if (usedId.rows.length > 0) {
+      await db.query('ROLLBACK');
+      return { row: null, duplicate: false };
+    }
+
+    const submittedAt = new Date();
+    const makeResult = await dispatchToMakeFirst({ id, rsvp, submittedAt });
+    const row = await insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeResult);
+    await db.query('COMMIT');
+    return { row, duplicate: false };
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
 /**
  * Primary RSVP Confirmation Flow:
  * 1) Guard idempotency / duplicate submissions.
@@ -235,9 +283,12 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
         language: rsvp.language,
         attendance: rsvp.attendance,
         message: rsvp.message,
+        ...(rsvp.invitationId ? { invitationId: rsvp.invitationId } : {}),
       })
     )
     .digest('hex');
+
+  if (rsvp.invitationId) return submitInvitationRsvp(rsvp, submissionId, fingerprint);
 
   if (submissionId) {
     const existing = await query(
@@ -324,7 +375,8 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
 
 async function listRsvps(invitationType) {
   const { rows } = await query(
-    `SELECT ${confirmationColumns}, message FROM wedding_rsvps
+    `SELECT ${confirmationColumns}, message, to_jsonb(wedding_rsvps)->>'invitation_id' AS invitation_id
+       FROM wedding_rsvps
       WHERE ($1::text IS NULL OR invitation_type = $1)
       ORDER BY submitted_at DESC, id`,
     [invitationType || null]

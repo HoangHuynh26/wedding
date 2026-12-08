@@ -21,6 +21,7 @@ export function useInvitationParams() {
     try {
       const searchParams = new URLSearchParams(location.search);
 
+      const inviteId = searchParams.get('inviteId') || '';
       const rawTo64 = searchParams.get('to64') || '';
       const decodedTo64 = rawTo64 ? decodeUtf8Base64Url(rawTo64).trim() : '';
       const rawTo = (
@@ -75,6 +76,7 @@ export function useInvitationParams() {
       const selectedSong = foundSong || defaultSong;
 
       return {
+        inviteId,
         guestName: to,
         inviterName: from,
         songId: foundSong ? foundSong.id : '',
@@ -85,6 +87,7 @@ export function useInvitationParams() {
       };
     } catch {
       return {
+        inviteId: '',
         guestName: '',
         inviterName: '',
         songId: '',

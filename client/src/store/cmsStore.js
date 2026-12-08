@@ -1250,15 +1250,15 @@ export function getLegacyCmsSettings() {
   return legacy?.updatedAt ? deepMergeSettings(defaults, legacy) : null;
 }
 
-const SS_VERIFIED_INVITATIONS_KEY = 'wedding_verified_guest_links_v1';
+const SS_VERIFIED_INVITATIONS_KEY = 'wedding_verified_guest_links_v2';
 
-function buildGuestVerificationKey({ side = 'bride', guestName = '', inviterName = '', lang = 'vi', songId = '' }) {
+function buildGuestVerificationKey({ side = 'bride', guestName = '', inviterName = '', lang = 'vi', songId = '', inviteId = '' }) {
   const cleanSide = side === 'groom' ? 'groom' : 'bride';
   const cleanGuest = String(guestName || '').trim().toLowerCase();
   const cleanInviter = String(inviterName || '').trim().toLowerCase();
   const cleanLang = lang === 'zh' ? 'zh' : lang === 'en' ? 'en' : 'vi';
   const cleanSong = String(songId || '').trim().toLowerCase();
-  return `${cleanSide}|${cleanGuest}|${cleanInviter}|${cleanLang}|${cleanSong}`;
+  return JSON.stringify([cleanSide, cleanGuest, cleanInviter, cleanLang, cleanSong, inviteId]);
 }
 
 export function isCachedVerifiedInvitation(params) {
@@ -1296,6 +1296,7 @@ export async function verifyGuestInvitation({
   inviterName = '',
   lang = 'vi',
   songId = '',
+  inviteId = '',
 }) {
   const queryParams = {
     side: side === 'groom' ? 'groom' : 'bride',
@@ -1303,6 +1304,7 @@ export async function verifyGuestInvitation({
     inviter: String(inviterName || '').trim(),
     lang: lang === 'zh' ? 'zh' : lang === 'en' ? 'en' : 'vi',
     music: String(songId || '').trim().toLowerCase(),
+    ...(inviteId ? { inviteId } : {}),
   };
 
   let res;
@@ -1318,17 +1320,31 @@ export async function verifyGuestInvitation({
   }
 
   const valid = res?.data?.valid === true;
-  setCachedVerifiedInvitation({ side, guestName, inviterName, lang, songId }, valid);
+  setCachedVerifiedInvitation({ side, guestName, inviterName, lang, songId, inviteId }, valid);
   return valid;
 }
 
-/**
- * Every click on "Sao chép link" creates 1 tracked invitation card record and persists it to Neon DB.
- */
-export async function recordCreatedInvitation(item) {
+const pendingInvitationSaves = new Map();
+
+export function recordCreatedInvitation(item) {
+  const id = String(item.id || '').trim() || `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const pending = pendingInvitationSaves.get(id);
+  if (pending) return pending;
+
+  const save = Promise.resolve()
+    .then(() => persistCreatedInvitation(item, id))
+    .finally(() => pendingInvitationSaves.delete(id));
+  pendingInvitationSaves.set(id, save);
+  return save;
+}
+
+async function persistCreatedInvitation(item, id) {
+  const existing = state.invitations.find((invitation) => invitation.id === id);
+  if (existing?.syncedToDb === true) return existing;
+
   const now = new Date();
-  const record = {
-    id: `inv_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`,
+  const record = existing || {
+    id,
     side: item.side === 'groom' ? 'groom' : 'bride',
     guestName: String(item.guestName || '').trim(),
     inviter: String(item.inviter || '').trim(),
@@ -1350,13 +1366,15 @@ export async function recordCreatedInvitation(item) {
     syncedToDb: false,
   };
 
-  const optimistic = [record, ...state.invitations].slice(0, 5000);
-  saveLocalJson(LS_INVITATIONS_KEY, optimistic);
-  setState({ invitations: optimistic });
+  if (!existing) {
+    const optimistic = [record, ...state.invitations].slice(0, 5000);
+    saveLocalJson(LS_INVITATIONS_KEY, optimistic);
+    setState({ invitations: optimistic });
+  }
 
   let savedToDb = false;
+  let res = null;
   try {
-    let res;
     try {
       res = await adminRequest(api.post('/api/cms/invitations', record, adminOptions()));
     } catch (error) {
@@ -1386,6 +1404,7 @@ export async function recordCreatedInvitation(item) {
         inviterName: serverInviter,
         lang: record.lang,
         songId: record.songId,
+        inviteId: item.id ? record.id : '',
       },
       true
     );

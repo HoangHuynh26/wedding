@@ -18,7 +18,7 @@ function createSubmissionId() {
 
 export default function RSVP() {
   const { t, language, bride, groom, isGroomSide, rsvpSideOptions, media } = useLanguage();
-  const { guestName, inviterName } = useInvitationParams();
+  const { inviteId, guestName, inviterName } = useInvitationParams();
   const submission = useRef(null);
 
   // Per-side customizable options from Neon DB (Bride & Groom cards independently toggle/customize choices)
@@ -147,6 +147,7 @@ export default function RSVP() {
         language,
         message: formData.message.trim(),
         attendance: true,
+        ...(inviteId ? { inviteId } : {}),
       };
       const formSnapshot = JSON.stringify(details);
       if (submission.current?.formSnapshot !== formSnapshot) {

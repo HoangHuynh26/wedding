@@ -117,12 +117,15 @@ async function handleVerifyInvitation(event) {
   const rawLang = String(q.lang || 'vi').trim().toLowerCase();
   const lang = rawLang === 'zh' ? 'zh' : rawLang === 'en' ? 'en' : 'vi';
   const songId = String(q.music || '').trim().toLowerCase();
+  const inviteIds = event.multiValueQueryStringParameters?.inviteId;
+  const inviteId = q.inviteId;
+  if (inviteIds?.length > 1) return respond(200, { success: true, valid: false });
 
   if (guestName.length > 160 || inviter.length > 160 || songId.length > 120) {
     return respond(200, { success: true, valid: false });
   }
 
-  const valid = await verifyInvitationInDb({ side, guestName, inviter, lang, songId });
+  const valid = await verifyInvitationInDb({ side, guestName, inviter, lang, songId, inviteId });
   return respond(200, { success: true, valid });
 }
 
