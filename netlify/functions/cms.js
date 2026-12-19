@@ -20,6 +20,8 @@ const {
   deleteInvitations,
   deleteInvitationsByIds,
   incrementInvitationView,
+  incrementSiteVisit,
+  getSiteVisits,
   resolveVerifiedInvitation,
 } = require('../lib/cmsRepository');
 
@@ -272,6 +274,29 @@ async function handleTrackInvitationView(event) {
   return respond(200, { success: true, ...result });
 }
 
+async function handleTrackSiteVisit(event) {
+  if (event.httpMethod !== 'POST') return failure(405, 'Phương thức không được hỗ trợ.');
+  // Never count visits from logged-in Admin sessions
+  if (await getAdminSession(event.headers)) {
+    return respond(200, { success: true, counted: false, skippedAdmin: true });
+  }
+  const body = parseJsonBody(event) || {};
+  const pageKey = String(body.pageKey || body.side || '').trim().toLowerCase() === 'groom' ? 'groom' : 'bride';
+  const result = await incrementSiteVisit(pageKey);
+  return respond(200, { success: true, ...result });
+}
+
+async function handleGetSiteVisits(event) {
+  if (event.httpMethod !== 'GET') return failure(405, 'Phương thức không được hỗ trợ.');
+  const session = await getAdminSession(event.headers);
+  if (!session) return failure(401, 'Vui lòng đăng nhập Admin.');
+  if (session.role !== 'super_admin') {
+    return failure(403, 'Chỉ Admin cấp cao mới có quyền xem thống kê lượt truy cập.');
+  }
+  const visits = await getSiteVisits();
+  return respond(200, { success: true, visits });
+}
+
 exports.handler = async function (event) {
   if (event.httpMethod === 'OPTIONS') return preflightResponse(ALLOWED_METHODS);
   const subPath = extractSubPath(event, 'cms').replace(/\/$/, '');
@@ -280,6 +305,8 @@ exports.handler = async function (event) {
     if (subPath === '/settings') return await handleSettings(event);
     if (subPath === '/verify-invitation') return await handleVerifyInvitation(event);
     if (subPath === '/track-view') return await handleTrackInvitationView(event);
+    if (subPath === '/track-visit') return await handleTrackSiteVisit(event);
+    if (subPath === '/visits') return await handleGetSiteVisits(event);
     if (subPath === '/invitations' || subPath.startsWith('/invitations/')) {
       return await handleInvitations(event, subPath);
     }

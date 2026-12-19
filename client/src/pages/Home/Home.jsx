@@ -31,6 +31,7 @@ import {
   DEFAULT_MEDIA_SLOTS,
   getCachedVerifiedInvitation,
   trackGuestInvitationView,
+  trackSiteVisit,
   verifyGuestInvitation,
 } from '../../store/cmsStore';
 import { replaceInvitationDetails, validateInvitationSearch } from '../../utils/invitationCodec';
@@ -173,6 +174,17 @@ export default function WeddingExperience() {
     trackedViewKeyRef.current = viewKey;
     void trackGuestInvitationView({ side, inviteId: cleanId, guestName: cleanGuest });
   }, [isPreviewEmbed, isQueryValid, guestDbState, side, inviteId, guestName]);
+
+  // Count site visits for default link (/) and groom link (/chu-re), excluding Admin & preview iframe
+  const trackedSiteVisitRef = useRef('');
+  useEffect(() => {
+    if (isPreviewEmbed || !isQueryValid) return;
+    if (requiresGuestDbVerification && guestDbState !== 'valid') return;
+    const visitKey = side === 'groom' ? 'groom' : 'bride';
+    if (trackedSiteVisitRef.current === visitKey) return;
+    trackedSiteVisitRef.current = visitKey;
+    void trackSiteVisit(visitKey);
+  }, [isPreviewEmbed, isQueryValid, requiresGuestDbVerification, guestDbState, side]);
 
   const [phase, setPhase] = useState(() => (destination || isPreviewEmbed ? 'open' : 'sealed'));
   const [belowFoldMounted, setBelowFoldMounted] = useState(() =>
