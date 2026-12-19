@@ -1872,6 +1872,47 @@ export async function trackGuestInvitationView({ side = 'bride', inviteId = '', 
   }
 }
 
+export async function trackSiteVisit(pageKey = 'bride') {
+  // Never count visits from a browser logged in as Admin or inside Admin preview iframe
+  if (isPreviewIframe || readAdminSession()) {
+    return { counted: false, skippedAdmin: true };
+  }
+  const cleanKey = pageKey === 'groom' ? 'groom' : 'bride';
+  const storageKey = `wedding_site_visit_v1:${cleanKey}`;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage?.getItem(storageKey)) {
+      return { counted: false, alreadyCountedInSession: true };
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  try {
+    const { data } = await api.post('/api/cms/track-visit', { pageKey: cleanKey });
+    if (data?.counted) {
+      try {
+        window.sessionStorage?.setItem(storageKey, '1');
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return data || { counted: false };
+  } catch {
+    return { counted: false };
+  }
+}
+
+export async function fetchSiteVisits() {
+  const { data } = await api.get('/api/cms/visits');
+  return (
+    data?.visits || {
+      bride: { viewCount: 0, lastViewedAt: null },
+      groom: { viewCount: 0, lastViewedAt: null },
+      total: 0,
+    }
+  );
+}
+
 export function useCmsStore() {
   useEffect(() => {
     if (isPreviewIframe) return;

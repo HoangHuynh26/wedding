@@ -84,6 +84,7 @@ import {
   syncInvitations,
   syncRsvpConfirmations,
   formatAdminDateTime,
+  fetchSiteVisits,
 } from '../../store/cmsStore';
 import { setSafeInvitationParams } from '../../utils/invitationCodec';
 import { renderWeddingQrCardDataUrl } from '../../utils/qrInvitationCard';
@@ -1350,6 +1351,26 @@ export default function Admin() {
     }
   }, [isSuperAdmin, showToast]);
 
+  const [siteVisits, setSiteVisits] = useState({
+    bride: { viewCount: 0, lastViewedAt: null },
+    groom: { viewCount: 0, lastViewedAt: null },
+    total: 0,
+  });
+  const [loadingVisits, setLoadingVisits] = useState(false);
+
+  const refreshSiteVisits = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    setLoadingVisits(true);
+    try {
+      const visits = await fetchSiteVisits();
+      setSiteVisits(visits);
+    } catch {
+      // ignore transient errors
+    } finally {
+      setLoadingVisits(false);
+    }
+  }, [isSuperAdmin]);
+
   useEffect(() => {
     if (activeTab === 'guests-bride' || activeTab === 'guests-groom') {
       void Promise.all([syncInvitations(), syncRsvpConfirmations()]).catch(() => {});
@@ -1357,15 +1378,18 @@ export default function Admin() {
       void syncRsvpConfirmations().catch(() => {});
     } else if (activeTab === 'dashboard') {
       void syncCmsFromServer().catch(() => {});
+      if (isSuperAdmin) void refreshSiteVisits();
     } else if (activeTab === 'super-admin' && isSuperAdmin) {
       void fetchAdminAccounts();
+      void refreshSiteVisits();
     }
-  }, [activeTab, isSuperAdmin, fetchAdminAccounts]);
+  }, [activeTab, isSuperAdmin, fetchAdminAccounts, refreshSiteVisits]);
 
   const handleSync = async () => {
     setSyncing(true);
     try {
       await syncCmsFromServer(true);
+      if (isSuperAdmin) void refreshSiteVisits();
       showToast(isDirty ? 'Đã tải dữ liệu mới nhất. Bản nháp vẫn còn.' : '✓ Đã đồng bộ dữ liệu mới nhất!');
     } catch {
       showToast('Chưa đồng bộ được toàn bộ dữ liệu. Vui lòng thử lại.');
@@ -5159,6 +5183,83 @@ export default function Admin() {
                   </div>
                 </div>
               </div>
+
+              {/* Super Admin Only: Website Visit Analytics (/ default vs /chu-re) */}
+              {isSuperAdmin && (
+                <div className={styles.panelCard} style={{ padding: '14px 16px' }}>
+                  <div className={styles.panelHeaderFlex} style={{ marginBottom: 12 }}>
+                    <div>
+                      <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                        Lượt truy cập website (Admin cấp cao)
+                      </h3>
+                      <p className={styles.panelHint} style={{ margin: 0 }}>
+                        Theo dõi lượng người mở link mặc định (/) và link thiệp Chú rể (/chu-re) — không tính lượt mở từ Admin.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className={styles.btnSmallOutline}
+                      disabled={loadingVisits}
+                      onClick={() => void refreshSiteVisits()}
+                    >
+                      <RefreshCw size={13} />
+                      <span>{loadingVisits ? 'Đang tải…' : 'Làm mới'}</span>
+                    </button>
+                  </div>
+
+                  <div className={styles.kpiGrid} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+                    <div className={`${styles.kpiCard} ${styles.kpiWaveBlue}`}>
+                      <div className={styles.kpiIconBox}>
+                        <Eye size={19} />
+                      </div>
+                      <div className={styles.kpiMeta}>
+                        <span className={styles.kpiLabel}>Tổng lượt truy cập</span>
+                        <strong className={styles.kpiValue}>
+                          {Number(siteVisits?.total) || 0}{' '}
+                          <span className={styles.kpiUnit}>lượt</span>
+                        </strong>
+                        <span className={styles.kpiSub}>Gộp cả 2 đường dẫn web</span>
+                      </div>
+                    </div>
+
+                    <div className={`${styles.kpiCard} ${styles.kpiWaveMint}`}>
+                      <div className={styles.kpiIconBox}>
+                        <Globe size={19} />
+                      </div>
+                      <div className={styles.kpiMeta}>
+                        <span className={styles.kpiLabel}>Link mặc định (/) — Cô dâu</span>
+                        <strong className={styles.kpiValue}>
+                          {Number(siteVisits?.bride?.viewCount) || 0}{' '}
+                          <span className={styles.kpiUnit}>lượt</span>
+                        </strong>
+                        <span className={styles.kpiSub}>
+                          {siteVisits?.bride?.lastViewedAt
+                            ? `Gần nhất: ${formatAdminDateTime(siteVisits.bride.lastViewedAt)}`
+                            : 'Chưa có lượt truy cập'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className={`${styles.kpiCard} ${styles.kpiWaveCyan}`}>
+                      <div className={styles.kpiIconBox}>
+                        <Globe size={19} />
+                      </div>
+                      <div className={styles.kpiMeta}>
+                        <span className={styles.kpiLabel}>Link /chu-re — Chú rể</span>
+                        <strong className={styles.kpiValue}>
+                          {Number(siteVisits?.groom?.viewCount) || 0}{' '}
+                          <span className={styles.kpiUnit}>lượt</span>
+                        </strong>
+                        <span className={styles.kpiSub}>
+                          {siteVisits?.groom?.lastViewedAt
+                            ? `Gần nhất: ${formatAdminDateTime(siteVisits.groom.lastViewedAt)}`
+                            : 'Chưa có lượt truy cập'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Dashboard 2-Column Split: Shared Content & Footer | Scroll-Synced Preview */}
               <div className={styles.twoColWorkspace}>

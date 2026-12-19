@@ -1125,6 +1125,77 @@ async function incrementInvitationView({ side = 'bride', inviteId = '', guestNam
   }
 }
 
+let siteVisitsTableReadyPromise = null;
+async function ensureSiteVisitsTable() {
+  if (!siteVisitsTableReadyPromise) {
+    siteVisitsTableReadyPromise = (async () => {
+      await query(`
+        CREATE TABLE IF NOT EXISTS wedding_site_visits (
+          page_key TEXT PRIMARY KEY,
+          view_count INTEGER NOT NULL DEFAULT 0,
+          last_viewed_at TIMESTAMPTZ
+        )
+      `);
+      await query(`
+        INSERT INTO wedding_site_visits (page_key, view_count)
+        VALUES ('bride', 0), ('groom', 0)
+        ON CONFLICT (page_key) DO NOTHING
+      `);
+    })().catch((err) => {
+      siteVisitsTableReadyPromise = null;
+      throw err;
+    });
+  }
+  return siteVisitsTableReadyPromise;
+}
+
+async function incrementSiteVisit(pageKey = 'bride') {
+  const cleanKey = pageKey === 'groom' ? 'groom' : 'bride';
+  await ensureSiteVisitsTable();
+  const { rows } = await query(
+    `INSERT INTO wedding_site_visits (page_key, view_count, last_viewed_at)
+     VALUES ($1, 1, now())
+     ON CONFLICT (page_key)
+     DO UPDATE SET
+       view_count = COALESCE(wedding_site_visits.view_count, 0) + 1,
+       last_viewed_at = now()
+     RETURNING page_key, view_count, last_viewed_at`,
+    [cleanKey]
+  );
+  const row = rows[0];
+  return {
+    counted: true,
+    pageKey: cleanKey,
+    viewCount: Number(row?.view_count) || 1,
+    lastViewedAt: row?.last_viewed_at || new Date().toISOString(),
+  };
+}
+
+async function getSiteVisits() {
+  await ensureSiteVisitsTable();
+  const { rows } = await query(
+    `SELECT page_key, view_count, last_viewed_at
+     FROM wedding_site_visits
+     WHERE page_key IN ('bride', 'groom')`
+  );
+  const map = {
+    bride: { viewCount: 0, lastViewedAt: null },
+    groom: { viewCount: 0, lastViewedAt: null },
+  };
+  for (const row of rows) {
+    if (row.page_key === 'bride' || row.page_key === 'groom') {
+      map[row.page_key] = {
+        viewCount: Number(row.view_count) || 0,
+        lastViewedAt: row.last_viewed_at || null,
+      };
+    }
+  }
+  return {
+    ...map,
+    total: map.bride.viewCount + map.groom.viewCount,
+  };
+}
+
 function localizeServerInviter(rawInviter = '', lang = 'vi', profilesBySide = {}) {
   const trimmed = String(rawInviter || '').trim();
   if (!trimmed) return '';
@@ -1692,6 +1763,8 @@ module.exports = {
   deleteInvitations,
   deleteInvitationsByIds,
   incrementInvitationView,
+  incrementSiteVisit,
+  getSiteVisits,
   resolveVerifiedInvitation,
   verifyInvitationInDb,
   getPersonalizedInvitationById,
