@@ -11,6 +11,27 @@ import styles from './Venue.module.css';
  * sweeping calligraphy venue title, balanced full-width address lines,
  * and smooth slide-up lazy-loaded Google Map (defers heavy iframe boot until slide-up begins).
  */
+function keepPlaceCompoundsIntact(str = '') {
+  return String(str)
+    .replace(/\b(THÀNH\s+PHỐ\s+HỒ\s+CHÍ\s+MINH)\b/giu, (m) => m.replace(/\s+/g, '\u00A0'))
+    .replace(/\b(TP\.?\s*HỒ\s+CHÍ\s+MINH)\b/giu, (m) => m.replace(/\s+/g, '\u00A0'))
+    .replace(/\b(THÀNH\s+PHỐ\s+\S+\s+\S+)\b/giu, (m) => m.replace(/\s+/g, '\u00A0'))
+    .replace(/\b(TP\.?\s+\S+\s+\S+)\b/giu, (m) => m.replace(/\s+/g, '\u00A0'))
+    .replace(/\b(HO\s+CHI\s+MINH\s+CITY)\b/giu, (m) => m.replace(/\s+/g, '\u00A0'))
+    .replace(/\b(DONG\s+NAI\s+CITY|THU\s+DUC\s+CITY)\b/giu, (m) => m.replace(/\s+/g, '\u00A0'));
+}
+
+function splitIntoAddressClauses(line = '') {
+  const trimmed = String(line || '').trim();
+  if (!trimmed) return [];
+  // Split right after commas so each address segment ("588 ĐƯỜNG...,", "P. HIỆP BÌNH,", "THÀNH PHỐ HỒ CHÍ MINH") stays intact
+  const rawClauses = trimmed.split(/(?<=,)\s+/).filter(Boolean);
+  return rawClauses.map((clause) => ({
+    text: keepPlaceCompoundsIntact(clause),
+    nowrap: clause.length <= 34,
+  }));
+}
+
 export default function Venue() {
   const { t, venueConfig } = useLanguage();
   const venue = venueConfig || weddingConfig.venue;
@@ -54,7 +75,10 @@ export default function Venue() {
   }, [shouldMountMap]);
 
   const rawRegion = t.venue.regionCaps || 'PHƯỜNG TRẢNG DÀI, THÀNH PHỐ ĐỒNG NAI';
-  const regionLines = String(rawRegion).split('\n');
+  const regionLines = String(rawRegion)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   return (
     <section
@@ -79,11 +103,25 @@ export default function Venue() {
           </h3>
 
           <p className={styles.regionCaps}>
-            {regionLines.map((line, idx) => (
-              <span key={idx} className={styles.regionLine}>
-                {line}
-              </span>
-            ))}
+            {regionLines.map((line, idx) => {
+              const clauses = splitIntoAddressClauses(line);
+              return (
+                <span key={idx} className={styles.regionLine}>
+                  {clauses.map((clause, cIdx) => (
+                    <React.Fragment key={cIdx}>
+                      {cIdx > 0 && ' '}
+                      <span
+                        className={
+                          clause.nowrap ? styles.regionClause : styles.regionClauseWrap
+                        }
+                      >
+                        {clause.text}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </span>
+              );
+            })}
           </p>
         </motion.div>
 

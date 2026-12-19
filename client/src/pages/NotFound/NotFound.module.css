@@ -25,7 +25,7 @@
 }
 
 .content {
-  inline-size: min(100%, 42rem);
+  inline-size: min(100%, 47rem);
   margin-inline: auto;
 }
 
@@ -34,13 +34,9 @@
   letter-spacing: normal;
 }
 
-.code,
-.title {
-  display: block;
-}
-
 .code {
-  font-size: clamp(4.35rem, 20vw, 9.5rem);
+  display: block;
+  font-size: clamp(3.65rem, 16vw, 7.25rem);
   font-style: italic;
   font-weight: 500;
   font-variant-numeric: lining-nums;
@@ -48,17 +44,23 @@
 }
 
 .title {
+  display: grid;
+  gap: 0.12em;
   margin-block-start: clamp(0.45rem, 1.5svh, 1rem);
-  font-family: var(--font-script), 'Segoe Script', serif;
-  font-size: clamp(2.1rem, 8.6vw, 4.5rem);
+  font-family: 'Great Vibes', 'Alex Brush', 'Pinyon Script', Georgia, serif;
+  font-size: clamp(1.65rem, 7.2vw, 2.18rem);
   font-weight: 400;
   line-height: 1.12;
   text-wrap: balance;
 }
 
-.page:lang(zh) .title {
+.title > [lang='en'] {
+  font-size: 0.85em;
+}
+
+.title > [lang='zh'] {
   font-family: 'Noto Serif SC', 'Songti SC', SimSun, serif;
-  font-size: clamp(1.75rem, 6.4vw, 3.35rem);
+  font-size: clamp(1.5rem, 5.7vw, 2.9rem);
   font-weight: 500;
   letter-spacing: 0.07em;
   line-height: 1.25;
@@ -69,7 +71,7 @@
   align-items: center;
   gap: 0.45rem;
   inline-size: clamp(8.5rem, 49%, 17rem);
-  margin: clamp(0.85rem, 2.45svh, 1.65rem) auto;
+  margin: clamp(0.7rem, 1.9svh, 1.4rem) auto;
   color: var(--rose);
 }
 
@@ -112,34 +114,48 @@
   inset-inline-end: 0;
 }
 
-.description {
-  inline-size: min(100%, 34ch);
-  margin: 0 auto;
-  font-size: clamp(1.1rem, 4.65vw, 1.7rem);
-  font-weight: 600;
-  line-height: 1.39;
+.descriptions {
+  display: grid;
+  gap: 0.55em;
+  inline-size: min(100%, 30rem);
+  margin-inline: auto;
+  font-size: clamp(1rem, 3.8vw, 1.375rem);
+  font-weight: 500;
+  line-height: 1.35;
   text-wrap: pretty;
 }
 
-.page:lang(zh) .description {
-  inline-size: min(100%, 26em);
-  font-size: clamp(0.98rem, 3.9vw, 1.45rem);
-  line-height: 1.65;
+.description {
+  display: grid;
+  gap: 0.16em;
+  margin: 0;
+}
+
+.description > [lang='en'] {
+  color: #6e4d60;
+  font-size: 0.94em;
+}
+
+.description > [lang='zh'] {
+  max-inline-size: 26em;
+  margin-inline: auto;
+  line-height: 1.6;
 }
 
 .backLink {
   display: inline-grid;
   place-items: center;
+  gap: 0.25em;
   min-block-size: 2.75rem;
   max-inline-size: 100%;
-  margin-block-start: clamp(1.35rem, 3.6svh, 2.5rem);
-  padding: 0.65em clamp(1.15rem, 6.4vw, 3.4rem);
+  margin-block-start: clamp(1rem, 2.9svh, 2rem);
+  padding: 0.65em clamp(1.15rem, 4.5vw, 2.3rem);
   border: 1px solid #865f77;
   border-radius: 100vmax;
   color: #fff7fb;
   background: linear-gradient(170deg, #855b74, #67465c);
   box-shadow: inset 0 1px 1px #ffffff43, 0 0.5rem 1.1rem #50304435;
-  font-size: clamp(0.94rem, 3.9vw, 1.4rem);
+  font-size: clamp(0.88rem, 3.5vw, 1.13rem);
   font-weight: 700;
   letter-spacing: 0.055em;
   line-height: 1.2;
@@ -157,30 +173,53 @@
   outline-offset: 4px;
 }
 
+@media (min-width: 640px) {
+  .title,
+  .description {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    column-gap: clamp(1rem, 4vw, 2.5rem);
+  }
+
+  .title {
+    align-items: baseline;
+    font-size: clamp(1.55rem, 4.1vw, 2.18rem);
+  }
+
+  .descriptions {
+    inline-size: 100%;
+  }
+
+  .description > [lang='en'] {
+    font-size: inherit;
+  }
+
+  .backLink {
+    grid-auto-flow: column;
+    column-gap: 1em;
+  }
+
+  .backLink > span + span {
+    padding-inline-start: 1em;
+    border-inline-start: 1px solid #fff7fb69;
+  }
+}
+
 @media (min-width: 720px) and (min-aspect-ratio: 6/5) {
   .page {
     padding-block-start: max(12.8rem, 37.6svh);
   }
 
   .code {
-    font-size: clamp(4.4rem, 13.2svh, 8.5rem);
+    font-size: clamp(3.75rem, 11svh, 7.2rem);
   }
 
-  .title {
-    font-size: clamp(2.55rem, 6.1svh, 4.5rem);
+  .title > [lang='zh'] {
+    font-size: clamp(1.7rem, 3.6svh, 2.9rem);
   }
 
-  .page:lang(zh) .title {
-    font-size: clamp(1.9rem, 4.45svh, 3.35rem);
-  }
-
-  .description {
-    inline-size: min(100%, 42ch);
-    font-size: clamp(1.15rem, 2.8svh, 1.7rem);
-  }
-
-  .page:lang(zh) .description {
-    font-size: clamp(1rem, 2.35svh, 1.45rem);
+  .descriptions {
+    font-size: clamp(1.05rem, 2.2svh, 1.375rem);
   }
 }
 

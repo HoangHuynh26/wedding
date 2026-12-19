@@ -1,38 +1,85 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { connectWithRetry, query } = require('./db');
 const { formatDateTimeICT } = require('./netlifyBackend');
+const {
+  formatVietnamDateTimeLocal,
+  toLockTimestamptz,
+} = require('./cmsRepository');
 
-const confirmationColumns = 'id, full_name, side, invitation_type, language, attendance, submitted_at, make_status';
+const confirmationColumns =
+  'id, full_name, side, invitation_type, language, attendance, submitted_at, make_status';
+const extendedConfirmationColumns =
+  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
+const linkedConfirmationColumns = `${extendedConfirmationColumns}, invitation_id`;
+const publicRsvpScope = `(to_jsonb(wedding_rsvps)->>'invitation_id') IS NULL
+  AND COALESCE(to_jsonb(wedding_rsvps)->>'guest_key', '') NOT LIKE 'invitation:%'`;
 const legacyIdPattern = /^rsvp_\d{10,16}_[a-z0-9]{1,5}$/i;
 const submissionIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+const inviteIdPattern = /^inv_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const makeBatchSize = 12;
+
+function foldText(raw = '') {
+  return String(raw || '')
+    .normalize('NFD')
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function isMutualSide(sideId, side) {
   const id = String(sideId || '').trim().toLowerCase();
   if (id === 'mutual' || id === 'both') return true;
   const raw = String(side || '').trim().toLowerCase();
   if (!raw) return false;
-  const ascii = raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd');
+  const ascii = foldText(raw);
   if (
     ascii.includes('ban chung') ||
     ascii.includes('khach chung') ||
+    ascii.includes('nhom chung') ||
     ascii.includes('ca hai') ||
     ascii.includes('ca 2')
   ) {
     return true;
   }
-  return /\b(mutual|both)\b/i.test(raw) || /共同好友|双方/.test(raw);
+  return /\b(mutual|both)\b/i.test(raw) || /共同好友|双方|共同/.test(raw);
 }
 
-function normalizeRsvp(body) {
+function inferSideGroup(sideId, side, invitationType = 'bride') {
+  const cleanId = String(sideId || '').trim();
+  const lowerId = cleanId.toLowerCase();
+  if (isMutualSide(lowerId, side)) return 'mutual';
+  if (lowerId === 'bride' || lowerId === 'groom') return lowerId;
+  if (cleanId) return cleanId;
+
+  const ascii = foldText(side);
+  const raw = String(side || '');
+  const mentionsGroom =
+    ascii.includes('nha trai') ||
+    ascii.includes('chu re') ||
+    /\bgroom\b/i.test(ascii) ||
+    /男方|新郎/.test(raw);
+  const mentionsBride =
+    ascii.includes('nha gai') ||
+    ascii.includes('co dau') ||
+    /\bbride\b/i.test(ascii) ||
+    /女方|新娘/.test(raw);
+
+  if (mentionsGroom && !mentionsBride) return 'groom';
+  if (mentionsBride && !mentionsGroom) return 'bride';
+  return invitationType === 'groom' ? 'groom' : 'bride';
+}
+
+function normalizeRsvp(body = {}, invitation = null) {
   const invitationType = ['groom', 'chu-re', 'nha-trai'].includes(
     String(body.invitationType || '').trim().toLowerCase()
-  ) ? 'groom' : 'bride';
+  )
+    ? 'groom'
+    : 'bride';
   const locale = String(body.language || '').trim().toLowerCase();
-  const language = locale === 'vi' ? 'vi' : locale === 'zh' || locale.startsWith('zh-') ? 'zh' : 'en';
+  const language =
+    locale === 'vi' ? 'vi' : locale === 'zh' || locale.startsWith('zh-') ? 'zh' : 'en';
   const groom = invitationType === 'groom';
   const defaultSide = {
     en: groom ? "Groom's Side" : "Bride's Side",
@@ -40,35 +87,241 @@ function normalizeRsvp(body) {
     zh: groom ? '男方亲友（新郎方）' : '女方亲友（新娘方）',
   };
   const side = String(body.side || '').trim().slice(0, 80) || defaultSide[language];
-  const sideId = typeof body.sideId === 'string' ? body.sideId.trim().slice(0, 40) : '';
+  const rawSideId = typeof body.sideId === 'string' ? body.sideId.trim().slice(0, 80) : '';
+  const sideId = rawSideId || inferSideGroup('', side, invitationType);
+  const personalizedGuest =
+    typeof invitation?.guestName === 'string'
+      ? invitation.guestName.trim().normalize('NFC').slice(0, 120)
+      : '';
+  const personalizedInviter =
+    typeof invitation?.inviter === 'string'
+      ? invitation.inviter.trim().normalize('NFC').slice(0, 120)
+      : '';
+
+  const parsedGuestCount = Number(body.guestCount);
+  const guestCount =
+    Number.isInteger(parsedGuestCount) && parsedGuestCount >= 1 && parsedGuestCount <= 10
+      ? parsedGuestCount
+      : 1;
 
   return {
-    fullName: typeof body.fullName === 'string' ? body.fullName.trim() : '',
+    fullName: typeof body.fullName === 'string' ? body.fullName.trim().normalize('NFC') : '',
     side,
     sideId,
     skipMake: isMutualSide(sideId, side),
     invitationType,
+    invitationId: invitation ? body.inviteId : null,
     language,
     attendance: body.attendance === undefined ? true : Boolean(body.attendance),
+    guestCount,
     message: typeof body.message === 'string' ? body.message.trim().slice(0, 1000) : '',
+    personalizedGuest,
+    personalizedInviter,
   };
 }
 
 function toConfirmation(row) {
   const submittedAt = new Date(row.submitted_at);
+  const updatedAt = row.updated_at ? new Date(row.updated_at) : submittedAt;
+  const rawGuestCount = Number(row.guest_count);
+  const guestCount =
+    Number.isInteger(rawGuestCount) && rawGuestCount >= 1 && rawGuestCount <= 10
+      ? rawGuestCount
+      : 1;
   return {
     id: row.id,
     fullName: row.full_name,
     side: row.side,
+    sideId: row.side_id || '',
     invitationType: row.invitation_type,
+    invitationId: row.invitation_id || null,
     language: row.language,
     attendance: row.attendance,
+    guestCount,
+    message: typeof row.message === 'string' ? row.message : '',
     dateFormatted: formatDateTimeICT(submittedAt),
     submittedAt: submittedAt.toISOString(),
+    updatedAt: Number.isNaN(updatedAt.getTime()) ? submittedAt.toISOString() : updatedAt.toISOString(),
     makeStatus: row.make_status,
     deliveredToMake: row.make_status === 'sent',
     skippedMake: row.make_status === 'skipped',
   };
+}
+
+async function loadProfilesMap() {
+  const profilesBySide = {};
+  try {
+    const { rows } = await query(
+      `SELECT side, short_name, rsvp_side_options, rsvp_lock_at, rsvp_lock_mode,
+              rsvp_thank_you_title, rsvp_thank_you_message, i18n
+       FROM wedding_card_profiles`
+    );
+    for (const r of rows) {
+      profilesBySide[r.side] = r;
+    }
+  } catch (err) {
+    if (err.code === '42703') {
+      try {
+        const { rows } = await query(
+          'SELECT side, short_name, rsvp_side_options, i18n FROM wedding_card_profiles'
+        );
+        for (const r of rows) {
+          profilesBySide[r.side] = r;
+        }
+      } catch {
+        // fallback empty
+      }
+    }
+  }
+  return profilesBySide;
+}
+
+async function getSideRsvpLockState(invitationType = 'bride') {
+  const cleanSide = invitationType === 'groom' ? 'groom' : 'bride';
+  let rawLockAt = null;
+  let rawLockMode = 'auto';
+
+  try {
+    const { rows } = await query(
+      'SELECT rsvp_lock_at, rsvp_lock_mode FROM wedding_card_profiles WHERE side = $1 LIMIT 1',
+      [cleanSide]
+    );
+    if (rows[0]) {
+      rawLockAt = rows[0].rsvp_lock_at;
+      rawLockMode = rows[0].rsvp_lock_mode || 'auto';
+    }
+  } catch (err) {
+    if (err.code === '42703' || err.code === '42P01') {
+      try {
+        const { rows } = await query('SELECT settings FROM wedding_cms_settings WHERE id = 1');
+        const sideSettings = rows[0]?.settings?.[cleanSide];
+        if (sideSettings) {
+          rawLockAt = sideSettings.rsvpLockAt || null;
+          rawLockMode = sideSettings.rsvpLockMode || 'auto';
+        }
+      } catch {
+        // ignore fallback read failure
+      }
+    }
+  }
+
+  const lockMode = ['auto', 'locked', 'unlocked'].includes(rawLockMode) ? rawLockMode : 'auto';
+  const lockAtIso = toLockTimestamptz(rawLockAt);
+  const lockAtMs = lockAtIso ? Date.parse(lockAtIso) : NaN;
+  const isLocked =
+    lockMode === 'locked'
+      ? true
+      : lockMode === 'unlocked'
+        ? false
+        : Number.isFinite(lockAtMs) && Date.now() >= lockAtMs;
+
+  return {
+    side: cleanSide,
+    isLocked,
+    lockMode,
+    lockAt: formatVietnamDateTimeLocal(rawLockAt),
+    lockAtIso,
+  };
+}
+
+async function findPersonalizedRsvp({ invitationType, invitationId }, db = { query }) {
+  if (!inviteIdPattern.test(invitationId || '')) return null;
+  const { rows } = await db.query(
+    `SELECT ${linkedConfirmationColumns}, request_fingerprint
+     FROM wedding_rsvps
+     WHERE invitation_id = $1 AND invitation_type = $2`,
+    [invitationId, invitationType]
+  );
+  return rows[0] || null;
+}
+
+async function findPublicRsvpByClaim({
+  invitationType = 'bride',
+  rsvpId = '',
+  fullName = '',
+  sideId = '',
+  sideLabel = '',
+}) {
+  const cleanSide = invitationType === 'groom' ? 'groom' : 'bride';
+  const cleanId = String(rsvpId || '').trim();
+  const cleanName = String(fullName || '').trim().normalize('NFC');
+  const cleanSideId = String(sideId || '').trim().toLowerCase();
+  const cleanSideLabel = String(sideLabel || '').trim().normalize('NFC');
+
+  if (!cleanId && !cleanName) return null;
+
+  try {
+    // 1. Strongest match: exact server-issued UUID + side + sender name
+    if (cleanId && cleanName) {
+      const byIdName = await query(
+        `SELECT ${extendedConfirmationColumns}
+         FROM wedding_rsvps
+         WHERE id = $1
+           AND invitation_type = $2
+           AND ${publicRsvpScope}
+           AND (guest_key IS NULL OR btrim(personalized_guest) = '')
+           AND lower(btrim(full_name)) = lower(btrim($3))
+         LIMIT 1`,
+        [cleanId, cleanSide, cleanName]
+      );
+      if (byIdName.rows[0]) return byIdName.rows[0];
+    }
+
+    // 2. UUID match on non-personalized row (e.g. if whitespace/normalization differed)
+    if (cleanId) {
+      const byId = await query(
+        `SELECT ${extendedConfirmationColumns}
+         FROM wedding_rsvps
+         WHERE id = $1
+           AND invitation_type = $2
+           AND ${publicRsvpScope}
+           AND (guest_key IS NULL OR btrim(personalized_guest) = '')
+         LIMIT 1`,
+        [cleanId, cleanSide]
+      );
+      if (byId.rows[0]) return byId.rows[0];
+    }
+
+    // 3. Fallback match by guest group (e.g. Khách chung / mutual / side label) + sender name
+    if (cleanName && (cleanSideId || cleanSideLabel)) {
+      const resolvedGroup = inferSideGroup(cleanSideId, cleanSideLabel, cleanSide);
+      const isMutualClaim = resolvedGroup === 'mutual' || isMutualSide(cleanSideId, cleanSideLabel);
+      const byGroupAndName = await query(
+        `SELECT ${extendedConfirmationColumns}
+         FROM wedding_rsvps
+         WHERE invitation_type = $1
+           AND lower(btrim(full_name)) = lower(btrim($2))
+           AND ${publicRsvpScope}
+           AND (guest_key IS NULL OR btrim(personalized_guest) = '')
+           AND (
+             ($3::text <> '' AND lower(btrim(side_id)) = $3)
+             OR ($4::text <> '' AND lower(btrim(side)) = lower(btrim($4)))
+             OR ($5::boolean AND (make_status = 'skipped' OR lower(btrim(side_id)) = 'mutual'))
+           )
+         ORDER BY updated_at DESC, submitted_at DESC
+         LIMIT 1`,
+        [cleanSide, cleanName, cleanSideId, cleanSideLabel, isMutualClaim]
+      );
+      if (byGroupAndName.rows[0]) return byGroupAndName.rows[0];
+    }
+  } catch (err) {
+    if (err.code === '42703') {
+      if (cleanId) {
+        const compat = await query(
+          `SELECT ${confirmationColumns}, message
+           FROM wedding_rsvps
+           WHERE id = $1 AND invitation_type = $2 AND ${publicRsvpScope}
+           LIMIT 1`,
+          [cleanId, cleanSide]
+        );
+        return compat.rows[0] || null;
+      }
+      return null;
+    }
+    throw err;
+  }
+
+  return null;
 }
 
 function makeWebhookUrl() {
@@ -76,7 +329,16 @@ function makeWebhookUrl() {
   return /^https?:\/\//i.test(configured) ? configured : '';
 }
 
-function buildMakePayload({ id, fullName, side, invitationType, language, attendance, message, submittedAt }) {
+function buildMakePayload({
+  id,
+  fullName,
+  side,
+  invitationType,
+  language,
+  attendance,
+  message,
+  submittedAt,
+}) {
   const ts = submittedAt instanceof Date ? submittedAt : new Date(submittedAt);
   return {
     id,
@@ -148,31 +410,81 @@ async function dispatchToMakeFirst({ id, rsvp, submittedAt }) {
   }
 }
 
-async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeResult) {
+async function insertRsvpAfterMake(
+  db,
+  id,
+  rsvp,
+  fingerprint,
+  submittedAt,
+  makeResult,
+  guestKey = null
+) {
   const makeStatus = makeResult.skipped ? 'skipped' : makeResult.accepted ? 'sent' : 'pending';
   const makeAttempts = makeResult.attempted ? 1 : 0;
-  const nextAttemptAt = !makeResult.skipped && !makeResult.accepted && makeResult.attempted
-    ? new Date(Date.now() + 60_000)
-    : submittedAt;
+  const nextAttemptAt =
+    !makeResult.skipped && !makeResult.accepted && makeResult.attempted
+      ? new Date(Date.now() + 60_000)
+      : submittedAt;
   const deliveredAt = makeResult.accepted ? new Date() : null;
 
   try {
+    if (guestKey) {
+      const result = await db.query(
+        `INSERT INTO wedding_rsvps (
+           id, full_name, side, side_id, invitation_type, language, attendance, guest_count, submitted_at,
+           updated_at, request_fingerprint, make_status, message, make_attempts,
+           next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
+           guest_key, personalized_guest, personalized_inviter, invitation_id
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING ${linkedConfirmationColumns}`,
+        [
+          id,
+          rsvp.fullName,
+          rsvp.side,
+          rsvp.sideId || '',
+          rsvp.invitationType,
+          rsvp.language,
+          rsvp.attendance,
+          rsvp.guestCount || 1,
+          submittedAt,
+          fingerprint,
+          makeStatus,
+          rsvp.message,
+          makeAttempts,
+          nextAttemptAt,
+          deliveredAt,
+          makeResult.attemptedAt,
+          makeResult.httpStatus,
+          guestKey,
+          rsvp.personalizedGuest || '',
+          rsvp.personalizedInviter || '',
+          rsvp.invitationId,
+        ]
+      );
+      return result.rows[0];
+    }
+
     const result = await db.query(
       `INSERT INTO wedding_rsvps (
-         id, full_name, side, invitation_type, language, attendance, submitted_at,
-         request_fingerprint, make_status, message, make_attempts,
-         next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status
+         id, full_name, side, side_id, invitation_type, language, attendance, guest_count, submitted_at,
+         updated_at, request_fingerprint, make_status, message, make_attempts,
+         next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
+         guest_key, personalized_guest, personalized_inviter
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '')
        ON CONFLICT (id) DO NOTHING
-       RETURNING ${confirmationColumns}`,
+       RETURNING ${extendedConfirmationColumns}`,
       [
         id,
         rsvp.fullName,
         rsvp.side,
+        rsvp.sideId || '',
         rsvp.invitationType,
         rsvp.language,
         rsvp.attendance,
+        rsvp.guestCount || 1,
         submittedAt,
         fingerprint,
         makeStatus,
@@ -186,6 +498,7 @@ async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeR
     );
     return result.rows[0];
   } catch (error) {
+    if (rsvp.invitationId) throw error;
     if (error.code === '42703' || (error.code === '23514' && makeStatus === 'skipped')) {
       const compatStatus = error.code === '23514' ? 'legacy' : makeStatus;
       const result = await db.query(
@@ -196,7 +509,7 @@ async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeR
          )
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (id) DO NOTHING
-         RETURNING ${confirmationColumns}`,
+         RETURNING ${confirmationColumns}, message`,
         [
           id,
           rsvp.fullName,
@@ -219,29 +532,128 @@ async function insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeR
   }
 }
 
-/**
- * Primary RSVP Confirmation Flow:
- * 1) Guard idempotency / duplicate submissions.
- * 2) If mutual friend (`rsvp.skipMake`): ONLY save into Neon PostgreSQL (`make_status = 'skipped'`).
- * 3) Otherwise: STEP 1 Send to Make.com FIRST -> STEP 2 Save into Neon PostgreSQL SECOND.
- */
-async function submitRsvpMakeFirst(rsvp, submissionId) {
-  const fingerprint = createHash('sha256')
+async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db = { query }) {
+  const nextMakeStatus = rsvp.skipMake
+    ? 'skipped'
+    : existingRow.make_status === 'skipped'
+      ? (makeWebhookUrl() ? 'pending' : 'legacy')
+      : existingRow.make_status;
+
+  const linked = Boolean(rsvp.invitationId);
+  const scope = linked ? 'invitation_id = $13 AND invitation_type = $14' : publicRsvpScope;
+  const updated = await db.query(
+    `UPDATE wedding_rsvps
+     SET full_name = $2,
+         side = $3,
+         side_id = $4,
+         language = $5,
+         attendance = $6,
+         guest_count = $7,
+         message = $8,
+         personalized_guest = CASE WHEN $9 <> '' THEN $9 ELSE personalized_guest END,
+         personalized_inviter = $10,
+         request_fingerprint = $11,
+         make_status = $12,
+         updated_at = now()
+     WHERE id = $1 AND ${scope}
+     RETURNING ${linked ? linkedConfirmationColumns : extendedConfirmationColumns}`,
+    [
+      existingRow.id,
+      rsvp.fullName,
+      rsvp.side,
+      rsvp.sideId || '',
+      rsvp.language,
+      rsvp.attendance,
+      rsvp.guestCount || 1,
+      rsvp.message,
+      rsvp.personalizedGuest || '',
+      rsvp.personalizedInviter || '',
+      fingerprint,
+      nextMakeStatus,
+      ...(linked ? [rsvp.invitationId, rsvp.invitationType] : []),
+    ]
+  );
+  return updated.rows[0] || null;
+}
+
+function rsvpFingerprint(rsvp) {
+  return createHash('sha256')
     .update(
       JSON.stringify({
         fullName: rsvp.fullName,
         side: rsvp.side,
+        sideId: rsvp.sideId || '',
         invitationType: rsvp.invitationType,
         language: rsvp.language,
         attendance: rsvp.attendance,
+        guestCount: rsvp.guestCount || 1,
         message: rsvp.message,
+        personalizedGuest: rsvp.personalizedGuest || '',
+        ...(rsvp.invitationId ? { invitationId: rsvp.invitationId } : {}),
       })
     )
     .digest('hex');
+}
+
+async function submitLinkedRsvp(rsvp, submissionId, fingerprint) {
+  const guestKey = `invitation:${rsvp.invitationId}`;
+  const db = await connectWithRetry();
+  try {
+    await db.query('BEGIN');
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [guestKey]);
+    const invite = await db.query(
+      `SELECT id FROM wedding_cms_invitations WHERE id = $1 AND side = $2 FOR SHARE`,
+      [rsvp.invitationId, rsvp.invitationType]
+    );
+    if (!invite.rows[0]) {
+      throw Object.assign(new Error('Invitation not found.'), { code: 'RSVP_INVITATION_NOT_FOUND' });
+    }
+
+    const existing = await findPersonalizedRsvp(rsvp, db);
+    let result;
+    if (existing && existing.id === submissionId) {
+      result = {
+        row: existing.request_fingerprint === fingerprint ? existing : null,
+        duplicate: true,
+      };
+    } else {
+      if (submissionId) {
+        const reusedId = await db.query('SELECT 1 FROM wedding_rsvps WHERE id = $1', [submissionId]);
+        if (reusedId.rows[0]) {
+          await db.query('COMMIT');
+          return { row: null, duplicate: false };
+        }
+      }
+      if (existing) {
+        const row = await updateExistingPersonalizedRow(existing, rsvp, fingerprint, db);
+        result = { row, duplicate: false, updated: true };
+      } else {
+        const id = submissionId || randomUUID();
+        const submittedAt = new Date();
+        const makeResult = await dispatchToMakeFirst({ id, rsvp, submittedAt });
+        const row = await insertRsvpAfterMake(db, id, rsvp, fingerprint, submittedAt, makeResult, guestKey);
+        result = { row, duplicate: false };
+      }
+    }
+    await db.query('COMMIT');
+    return result;
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+
+async function submitRsvpMakeFirst(rsvp, submissionId) {
+  const fingerprint = rsvpFingerprint(rsvp);
+  if (rsvp.invitationId) {
+    return submitLinkedRsvp(rsvp, submissionId, fingerprint);
+  }
 
   if (submissionId) {
     const existing = await query(
-      `SELECT ${confirmationColumns}, request_fingerprint FROM wedding_rsvps WHERE id = $1`,
+      `SELECT ${confirmationColumns}, message, request_fingerprint FROM wedding_rsvps WHERE id = $1`,
       [submissionId]
     );
     if (existing.rows[0]) {
@@ -260,7 +672,7 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
             `UPDATE wedding_rsvps
              SET make_status = 'sent', make_delivered_at = now(), make_attempts = make_attempts + 1
              WHERE id = $1
-             RETURNING ${confirmationColumns}`,
+             RETURNING ${confirmationColumns}, message`,
             [prev.id]
           );
           return { row: updated.rows[0] || prev, duplicate: true };
@@ -270,22 +682,26 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
     }
 
     const submittedAt = new Date();
-    // STEP 1: Send to Make.com FIRST (automatically skipped if `rsvp.skipMake` is true)
     const makeResult = await dispatchToMakeFirst({ id: submissionId, rsvp, submittedAt });
-    // STEP 2: Save to Neon PostgreSQL
-    const inserted = await insertRsvpAfterMake({ query }, submissionId, rsvp, fingerprint, submittedAt, makeResult);
+    const inserted = await insertRsvpAfterMake(
+      { query },
+      submissionId,
+      rsvp,
+      fingerprint,
+      submittedAt,
+      makeResult
+    );
     if (inserted) return { row: inserted, duplicate: false };
 
     const raceWinner = await query(
-      `SELECT ${confirmationColumns} FROM wedding_rsvps WHERE id = $1 AND request_fingerprint = $2`,
+      `SELECT ${confirmationColumns}, message FROM wedding_rsvps WHERE id = $1 AND request_fingerprint = $2`,
       [submissionId, fingerprint]
     );
     return { row: raceWinner.rows[0] || null, duplicate: true };
   }
 
-  // Fallback for requests without a client UUID: check 30s duplicate window, then Make FIRST -> DB SECOND.
   const recent = await query(
-    `SELECT ${confirmationColumns} FROM wedding_rsvps
+    `SELECT ${confirmationColumns}, message FROM wedding_rsvps
       WHERE request_fingerprint = $1 AND submitted_at >= now() - interval '30 seconds'
       ORDER BY submitted_at DESC LIMIT 1`,
     [fingerprint]
@@ -296,22 +712,30 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
 
   const generatedId = randomUUID();
   const submittedAt = new Date();
-  // STEP 1: Send to Make.com FIRST
   const makeResult = await dispatchToMakeFirst({ id: generatedId, rsvp, submittedAt });
 
-  // STEP 2: Save to Neon PostgreSQL SECOND (with advisory lock against concurrent identical submits)
   const db = await connectWithRetry();
   try {
     await db.query('BEGIN');
-    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [fingerprint]);
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      fingerprint,
+    ]);
     const checkAgain = await db.query(
-      `SELECT ${confirmationColumns} FROM wedding_rsvps
+      `SELECT ${confirmationColumns}, message FROM wedding_rsvps
         WHERE request_fingerprint = $1 AND submitted_at >= now() - interval '30 seconds'
         ORDER BY submitted_at DESC LIMIT 1`,
       [fingerprint]
     );
-    const row = checkAgain.rows[0] ||
-      await insertRsvpAfterMake(db, generatedId, rsvp, fingerprint, submittedAt, makeResult);
+    const row =
+      checkAgain.rows[0] ||
+      (await insertRsvpAfterMake(
+        db,
+        generatedId,
+        rsvp,
+        fingerprint,
+        submittedAt,
+        makeResult
+      ));
     await db.query('COMMIT');
     return { row, duplicate: Boolean(checkAgain.rows[0]) };
   } catch (error) {
@@ -322,22 +746,298 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
   }
 }
 
-async function listRsvps(invitationType) {
-  const { rows } = await query(
-    `SELECT ${confirmationColumns}, message FROM wedding_rsvps
-      WHERE ($1::text IS NULL OR invitation_type = $1)
-      ORDER BY submitted_at DESC, id`,
-    [invitationType || null]
-  );
-  return rows.map((row) => ({ ...toConfirmation(row), message: row.message }));
+async function updatePersonalizedRsvp(body = {}, invitation = null) {
+  const rsvp = normalizeRsvp(body, invitation);
+  const fingerprint = rsvpFingerprint(rsvp);
+
+  if (rsvp.invitationId) {
+    const found = await findPersonalizedRsvp(rsvp);
+    if (!found) return { row: null, updated: false };
+    const row = await updateExistingPersonalizedRow(found, rsvp, fingerprint);
+    return { row, updated: Boolean(row) };
+  }
+
+  // Non-personalized (public invitation link) edit matched by saved id / original sender name & guest group
+  const claimId = String(body.id || body.rsvpId || '').trim();
+  const claimName = String(body.originalFullName || rsvp.fullName || '').trim();
+  const claimSideId = String(body.originalSideId || rsvp.sideId || '').trim();
+  const claimSideLabel = String(body.originalSide || rsvp.side || '').trim();
+
+  if (!claimId && !claimName) {
+    return { row: null, missingGuest: true };
+  }
+
+  const publicRow = await findPublicRsvpByClaim({
+    invitationType: rsvp.invitationType,
+    rsvpId: claimId,
+    fullName: claimName,
+    sideId: claimSideId,
+    sideLabel: claimSideLabel,
+  });
+
+  if (publicRow) {
+    const updatedRow = await updateExistingPersonalizedRow(
+      publicRow,
+      rsvp,
+      fingerprint
+    );
+    return { row: updatedRow, updated: true };
+  }
+
+  const created = await submitRsvpMakeFirst(rsvp, undefined);
+  return { row: created.row, updated: false };
 }
 
-async function removeRsvps(id, invitationType) {
-  await query(
-    `DELETE FROM wedding_rsvps
-      WHERE ($1::text IS NULL OR id = $1) AND ($2::text IS NULL OR invitation_type = $2)`,
-    [id || null, invitationType || null]
+async function undoPersonalizedRsvp({
+  invitationType = 'bride',
+  invitationId = null,
+  rsvpId = '',
+  fullName = '',
+  sideId = '',
+  sideLabel = '',
+}) {
+  const cleanSide = invitationType === 'groom' ? 'groom' : 'bride';
+  const cleanId = String(rsvpId || '').trim();
+  const cleanFullName = String(fullName || '').trim().normalize('NFC');
+  const cleanSideId = String(sideId || '').trim();
+  const cleanSideLabel = String(sideLabel || '').trim().normalize('NFC');
+
+  if (invitationId) {
+    const { rows } = await query(
+      `DELETE FROM wedding_rsvps
+       WHERE invitation_id = $1 AND invitation_type = $2
+       RETURNING id`,
+      [invitationId, cleanSide]
+    );
+    return { undone: true, deletedId: rows[0]?.id || null };
+  }
+
+  // Non-personalized (public invitation link) undo matched by saved id or guest group + sender name
+  if (!cleanId && !cleanFullName) {
+    return { undone: false, missingGuest: true };
+  }
+
+  const publicRow = await findPublicRsvpByClaim({
+    invitationType: cleanSide,
+    rsvpId: cleanId,
+    fullName: cleanFullName,
+    sideId: cleanSideId,
+    sideLabel: cleanSideLabel,
+  });
+
+  if (!publicRow) {
+    return { undone: true, deletedId: null };
+  }
+
+  const { rows } = await query(
+    `DELETE FROM wedding_rsvps WHERE id = $1 AND ${publicRsvpScope} RETURNING id`,
+    [publicRow.id]
   );
+  return { undone: true, deletedId: rows[0]?.id || null };
+}
+
+function buildOptionLookupFromProfiles(profilesBySide) {
+  const labelToGroup = new Map();
+  const groupLabelsBySide = { bride: new Map(), groom: new Map() };
+
+  for (const sideKey of ['bride', 'groom']) {
+    const rawOpts = profilesBySide[sideKey]?.rsvp_side_options;
+    const opts = Array.isArray(rawOpts) ? rawOpts : [];
+    for (const opt of opts) {
+      if (!opt || typeof opt !== 'object' || !opt.id) continue;
+      const optId = String(opt.id);
+      const labelsObj =
+        opt.label && typeof opt.label === 'object'
+          ? opt.label
+          : { vi: String(opt.label || optId), en: String(opt.label || optId), zh: String(opt.label || optId) };
+
+      const resolvedGroup = isMutualSide(optId, labelsObj.vi)
+        ? 'mutual'
+        : optId === 'bride' || optId === 'groom' || optId === 'mutual'
+          ? optId
+          : sideKey;
+
+      groupLabelsBySide[sideKey].set(optId, labelsObj);
+      if (resolvedGroup === 'mutual' && !groupLabelsBySide[sideKey].has('mutual')) {
+        groupLabelsBySide[sideKey].set('mutual', labelsObj);
+      }
+
+      for (const loc of ['vi', 'en', 'zh']) {
+        const text = String(labelsObj[loc] || '').trim();
+        if (text) {
+          const norm = foldText(text);
+          if (norm) labelToGroup.set(norm, { group: resolvedGroup, optId });
+          labelToGroup.set(text.toLowerCase(), { group: resolvedGroup, optId });
+        }
+      }
+    }
+  }
+
+  return { labelToGroup, groupLabelsBySide };
+}
+
+function defaultSideDisplayLabel(group, locale = 'vi') {
+  const dict = {
+    bride: {
+      vi: 'Nhà Gái (Cô Dâu)',
+      en: "Bride's Side",
+      zh: '女方亲友（新娘方）',
+    },
+    groom: {
+      vi: 'Nhà Trai (Chú Rể)',
+      en: "Groom's Side",
+      zh: '男方亲友（新郎方）',
+    },
+    mutual: {
+      vi: 'Khách chung',
+      en: 'Mutual Guests',
+      zh: '双方共同亲友',
+    },
+  };
+  return dict[group]?.[locale] || dict[group]?.vi || '';
+}
+
+/**
+ * List public post-lock wishes strictly filtered by side:
+ * - Bride side ('bride'): ONLY Bride's guests + Mutual guests of both ('bride' | 'mutual')
+ * - Groom side ('groom'): ONLY Groom's guests + Mutual guests of both ('groom' | 'mutual')
+ * Strictly omits `full_name` and personal identifiers — returns ONLY `side` ("Khách của ai") & `message` ("Lời chúc").
+ */
+async function listPublicSideWishes(invitationType = 'bride', language = 'vi') {
+  const targetSide = invitationType === 'groom' ? 'groom' : 'bride';
+  const otherSide = targetSide === 'groom' ? 'bride' : 'groom';
+  const locale = language === 'en' ? 'en' : language === 'zh' ? 'zh' : 'vi';
+
+  const profilesBySide = await loadProfilesMap();
+  const { labelToGroup, groupLabelsBySide } = buildOptionLookupFromProfiles(profilesBySide);
+
+  let rows = [];
+  try {
+    const res = await query(
+      `SELECT id, side, side_id, invitation_type, make_status, message, submitted_at
+       FROM wedding_rsvps
+       WHERE btrim(message) <> ''
+       ORDER BY submitted_at DESC, id DESC
+       LIMIT 500`
+    );
+    rows = res.rows;
+  } catch (err) {
+    if (err.code === '42703') {
+      const res = await query(
+        `SELECT id, side, invitation_type, make_status, message, submitted_at
+         FROM wedding_rsvps
+         WHERE btrim(message) <> ''
+         ORDER BY submitted_at DESC, id DESC
+         LIMIT 500`
+      );
+      rows = res.rows;
+    } else {
+      throw err;
+    }
+  }
+
+  const allowedGroups = new Set([targetSide, 'mutual']);
+  const wishes = [];
+
+  for (const row of rows) {
+    const msg = String(row.message || '').trim();
+    if (!msg) continue;
+
+    const rawSideText = String(row.side || '').trim();
+    const rawSideId = String(row.side_id || '').trim();
+
+    let group = '';
+    let matchedOptId = rawSideId;
+
+    if (row.make_status === 'skipped' || isMutualSide(rawSideId, rawSideText)) {
+      group = 'mutual';
+      matchedOptId = matchedOptId || 'mutual';
+    } else if (rawSideId === 'bride' || rawSideId === 'groom' || rawSideId === 'mutual') {
+      group = rawSideId;
+    } else {
+      const normMatch =
+        labelToGroup.get(foldText(rawSideText)) ||
+        labelToGroup.get(rawSideText.toLowerCase());
+      if (normMatch) {
+        group = normMatch.group;
+        matchedOptId = matchedOptId || normMatch.optId;
+      } else {
+        const inferred = inferSideGroup('', rawSideText, row.invitation_type);
+        group = inferred === 'bride' || inferred === 'groom' || inferred === 'mutual'
+          ? inferred
+          : (row.invitation_type === 'groom' ? 'groom' : 'bride');
+      }
+    }
+
+    if (!allowedGroups.has(group)) continue;
+
+    const localizedLabels =
+      groupLabelsBySide[targetSide].get(matchedOptId) ||
+      groupLabelsBySide[targetSide].get(group) ||
+      groupLabelsBySide[otherSide].get(matchedOptId) ||
+      groupLabelsBySide[otherSide].get(group);
+
+    const displaySide =
+      (localizedLabels && (localizedLabels[locale] || localizedLabels.vi)) ||
+      (locale === 'vi' && rawSideText ? rawSideText : '') ||
+      defaultSideDisplayLabel(group, locale) ||
+      rawSideText;
+
+    wishes.push({
+      id: row.id,
+      side: displaySide,
+      sideGroup: group,
+      message: msg,
+    });
+  }
+
+  return wishes;
+}
+
+async function listRsvps(invitationType) {
+  try {
+    const { rows } = await query(
+      `SELECT ${confirmationColumns}, side_id, guest_count, updated_at, message,
+        to_jsonb(wedding_rsvps)->>'invitation_id' AS invitation_id FROM wedding_rsvps
+        WHERE ($1::text IS NULL OR invitation_type = $1)
+        ORDER BY submitted_at DESC, id`,
+      [invitationType || null]
+    );
+    return rows.map((row) => ({ ...toConfirmation(row), message: row.message }));
+  } catch (err) {
+    if (err.code === '42703') {
+      const { rows } = await query(
+        `SELECT ${confirmationColumns}, message FROM wedding_rsvps
+          WHERE ($1::text IS NULL OR invitation_type = $1)
+          ORDER BY submitted_at DESC, id`,
+        [invitationType || null]
+      );
+      return rows.map((row) => ({ ...toConfirmation(row), message: row.message }));
+    }
+    throw err;
+  }
+}
+
+async function removeRsvps(id, invitationType, ids = null) {
+  if (Array.isArray(ids) && ids.length > 0) {
+    const cleanIds = ids
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+      .slice(0, 5000);
+    if (cleanIds.length > 0) {
+      await query(
+        `DELETE FROM wedding_rsvps
+          WHERE id = ANY($1::text[]) AND ($2::text IS NULL OR invitation_type = $2)`,
+        [cleanIds, invitationType || null]
+      );
+    }
+  } else {
+    await query(
+      `DELETE FROM wedding_rsvps
+        WHERE ($1::text IS NULL OR id = $1) AND ($2::text IS NULL OR invitation_type = $2)`,
+      [id || null, invitationType || null]
+    );
+  }
   const { rows } = await query('SELECT count(*)::int AS count FROM wedding_rsvps');
   return rows[0].count;
 }
@@ -345,7 +1045,12 @@ async function removeRsvps(id, invitationType) {
 async function importLegacyRsvps(storedRecords, browserRecords) {
   const unique = new Map();
   for (const record of [...storedRecords, ...browserRecords]) {
-    if (!record || typeof record.id !== 'string' || !legacyIdPattern.test(record.id) || unique.has(record.id)) {
+    if (
+      !record ||
+      typeof record.id !== 'string' ||
+      !legacyIdPattern.test(record.id) ||
+      unique.has(record.id)
+    ) {
       continue;
     }
     const rsvp = normalizeRsvp(record);
@@ -410,7 +1115,7 @@ async function claimMakeDeliveries(id, force) {
 }
 
 async function sendMakeDelivery(row, webhook) {
-  if (isMutualSide(null, row.side)) {
+  if (isMutualSide(row.side_id || null, row.side)) {
     await query(
       `UPDATE wedding_rsvps SET make_status = 'skipped',
         make_lease_id = NULL, make_lease_expires_at = NULL
@@ -444,7 +1149,7 @@ async function sendMakeDelivery(row, webhook) {
     });
     accepted = response.ok;
   } catch {
-    // Scheduled retry remains queued in Neon if Make is temporarily unreachable.
+    // Scheduled retry remains queued if webhook is temporarily unreachable.
   }
 
   if (accepted) {
@@ -473,7 +1178,7 @@ async function deliverMake({ id, force = false } = {}) {
   const pending = await claimMakeDeliveries(id, force);
   const attempts = await Promise.allSettled(pending.map((row) => sendMakeDelivery(row, webhook)));
   if (attempts.some((attempt) => attempt.status === 'rejected')) {
-    console.error('Unable to update one or more RSVP Make delivery records.');
+    console.error('Unable to update one or more RSVP delivery records.');
   }
   return attempts.filter((attempt) => attempt.status === 'fulfilled' && attempt.value).length;
 }
@@ -489,8 +1194,13 @@ module.exports = {
   countPendingMake,
   deliverMake,
   dispatchToMakeFirst,
+  findPersonalizedRsvp,
+  findPublicRsvpByClaim,
+  getSideRsvpLockState,
   importLegacyRsvps,
   isMutualSide,
+  inviteIdPattern,
+  listPublicSideWishes,
   listRsvps,
   normalizeRsvp,
   removeRsvps,
@@ -498,4 +1208,6 @@ module.exports = {
   submitRsvpMakeFirst,
   submissionIdPattern,
   toConfirmation,
+  undoPersonalizedRsvp,
+  updatePersonalizedRsvp,
 };

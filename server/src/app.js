@@ -1,4 +1,4 @@
-const express = require('express');
+ const express = require('express');
 const cors = require('cors');
 const morgan = require('morgan');
 const config = require('./config/env');
@@ -13,7 +13,7 @@ const app = express();
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Admin-Pin'],
 }));
 app.use(express.json({ limit: '6mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -40,7 +40,7 @@ function adapt(handler) {
   };
 }
 
-app.all('/api/admin/session', adapt(handleAdminSession));
+app.use('/api/admin/session', adapt(handleAdminSession));
 app.use('/api/cms', adapt(cms.handler));
 app.use('/api/rsvp', adapt(rsvp.handler));
 app.get('/api/health', adapt(health.handler));

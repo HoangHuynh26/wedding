@@ -63,63 +63,67 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgb(58 39 56 / 32%));
   display: block;
   pointer-events: none;
   user-select: none;
   z-index: 0;
 }
 
-/* Subtle twinkling diamond starlight glints right on the real crystal facets */
+/* Each glint is centered on a facet, slightly above the stone's center. */
 .crystalGlint {
   position: absolute;
   z-index: 2;
-  width: 18px;
-  height: 18px;
+  width: clamp(18px, 7.2%, 34px);
+  aspect-ratio: 1;
   pointer-events: none;
-  transform: translate(-50%, -50%);
   opacity: 0;
-  animation: diamondGlint 4.6s ease-in-out infinite;
+  background: radial-gradient(closest-side, #fff 0 5%, rgb(255 251 244 / 55%) 12%, transparent 74%);
+  animation: diamondGlint 6.8s ease-out infinite;
 }
 
 .crystalGlint::before,
 .crystalGlint::after {
   content: '';
   position: absolute;
-  top: 50%;
-  left: 50%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.96), transparent);
-  transform: translate(-50%, -50%);
-}
-
-.crystalGlint::before {
-  width: 100%;
-  height: 1.5px;
+  inset: 0;
+  background: #fffdf9;
+  clip-path: polygon(50% 0, 54% 43%, 100% 50%, 56% 54%, 50% 100%, 46% 56%, 0 50%, 44% 46%);
 }
 
 .crystalGlint::after {
-  width: 1.5px;
-  height: 100%;
-  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.96), transparent);
+  inset: 18%;
+  transform: rotate(45deg);
+  opacity: 0.75;
 }
 
-.glint1 { top: 8.5%; left: 19%; animation-delay: 0.2s; }
-.glint2 { top: 8.5%; left: 81%; animation-delay: 1.9s; }
-.glint3 { top: 91.5%; left: 29%; animation-delay: 3.1s; }
-.glint4 { top: 60%; left: 91.5%; animation-delay: 1.1s; }
+.glint1 { left: 8.1%; top: 8.1%; animation-delay: -0.15s; }
+.glint2 { left: 49.6%; top: 8.0%; animation-delay: -3.6s; }
+.topRightGlint { left: 91.2%; top: 8.1%; animation-delay: -4.5s; }
+.glint3 { left: 91.1%; top: 49.4%; animation-delay: -5.4s; }
+.glint4, .bottomLeftGlint { top: 91.1%; animation-delay: -2.4s; }
+.glint4 { left: 91.2%; }
+.bottomLeftGlint { left: 8.2%; }
+.glint5 { left: 49.5%; top: 91.0%; animation-delay: -6.3s; }
+.glint6 { left: 8.1%; top: 49.5%; animation-delay: -1.3s; }
 
 @keyframes diamondGlint {
-  0%, 72%, 100% {
+  0%, 17%, 100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+    transform: translate(-50%, -50%) rotate(7deg) scale(0.26);
   }
-  84% {
-    opacity: 0.95;
-    transform: translate(-50%, -50%) scale(1.15) rotate(22deg);
+  4% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(15deg) scale(1);
   }
-  92% {
-    opacity: 0.35;
-    transform: translate(-50%, -50%) scale(0.75) rotate(45deg);
+  10% {
+    opacity: 0.55;
+    transform: translate(-50%, -50%) rotate(18deg) scale(0.72);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crystalGlint { animation: none; }
 }
 
 /* Sculpted 3D Pale Champagne-Gold Double-Bezel Oval Cameo Medallion */
@@ -245,7 +249,7 @@
   pointer-events: none;
 }
 
-/* Minimalist Fine-Line Back-and-Forth Swipe Gesture Indicator (Text-Free) */
+/* Couture Zig-Zag Foil Scratch Shimmer Trail + Champagne-Gold Pearl Coin + Delicate Prompt */
 .swipeHintOverlay {
   position: absolute;
   inset: 0;
@@ -254,84 +258,236 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 0.45rem;
+  padding: 0.75rem;
   pointer-events: none;
   user-select: none;
-  color: #4b4252;
-  transition: opacity 280ms ease, transform 280ms ease;
+  color: #544659;
+  transition: opacity 320ms ease, transform 320ms ease;
 }
 
 .swipeHintHidden {
   opacity: 0;
-  transform: scale(0.92);
+  transform: scale(0.93);
 }
 
-.swipeArrowsSvg {
-  width: clamp(58px, 34%, 76px);
-  height: auto;
-  overflow: visible;
-  opacity: 0.78;
-}
-
-.swipeHandTrack {
+.scratchMotionBox {
   position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-top: -4px;
-  will-change: transform;
-  animation: swipeGlide 2.2s ease-in-out infinite;
+  width: 108px;
+  height: 54px;
+  flex-shrink: 0;
 }
 
-.swipeTouchHalo {
+.scratchZigzagSvg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(74, 58, 78, 0.16));
+}
+
+.scratchTrailStroke {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: zigzagTrailDraw 3.2s cubic-bezier(0.42, 0, 0.25, 1) infinite;
+}
+
+.scratchCoinPuck {
   position: absolute;
-  top: -3px;
-  left: 50%;
-  width: 14px;
-  height: 14px;
-  margin-left: -10px;
-  border-radius: 50%;
-  border: 1px solid rgba(75, 66, 82, 0.34);
-  background: radial-gradient(circle, rgba(255, 250, 254, 0.65) 0%, transparent 72%);
+  top: 0;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  display: grid;
+  place-items: center;
   will-change: transform, opacity;
-  animation: touchRipple 2.2s ease-in-out infinite;
+  animation: zigzagCoinGlide 3.2s cubic-bezier(0.42, 0, 0.25, 1) infinite;
 }
 
-.swipeHandIcon {
-  width: clamp(28px, 7.5vw, 35px);
-  height: clamp(28px, 7.5vw, 35px);
-  color: #4b4252;
+.scratchCoinRipple {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 250, 240, 0.72);
+  background: radial-gradient(circle, rgba(255, 251, 244, 0.48) 0%, transparent 72%);
+  animation: coinHaloPulse 1.6s ease-in-out infinite;
+}
+
+.scratchCoinDisc {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(
+    140deg,
+    #fffdf7 0%,
+    #f1e3c6 38%,
+    #d2be99 78%,
+    #f9f1e1 100%
+  );
+  border: 1px solid rgba(134, 112, 82, 0.62);
+  box-shadow:
+    0 4px 10px rgba(58, 44, 62, 0.28),
+    inset 0 1px 2px rgba(255, 255, 255, 0.95);
+  display: grid;
+  place-items: center;
+}
+
+.scratchCoinSparkle {
+  position: relative;
+  width: 10px;
+  height: 10px;
+  display: block;
+}
+
+.scratchCoinSparkle::before,
+.scratchCoinSparkle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 0 5px rgba(255, 252, 244, 0.95);
+}
+
+.scratchCoinSparkle::before {
+  width: 100%;
+  height: 1.6px;
+}
+
+.scratchCoinSparkle::after {
+  width: 1.6px;
+  height: 100%;
+}
+
+.scratchPromptText {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  line-height: 1.22;
+}
+
+.scratchPromptLine {
+  display: block;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: clamp(1.04rem, 3.5vw, 1.18rem);
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: #4f4155;
+  text-shadow: 0 1px 0 rgba(255, 252, 255, 0.78);
+}
+
+:global(html[lang="zh-CN"]) .scratchPromptLine {
+  font-family: 'Noto Serif SC', serif;
+  font-style: normal;
+  font-size: clamp(0.95rem, 3.05vw, 1.06rem);
+  letter-spacing: 0.12em;
+}
+
+.scratchOrnamentRule {
+  margin-top: 0.28rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.66rem;
+  color: rgba(102, 84, 108, 0.72);
+}
+
+.scratchOrnamentRule i {
+  display: block;
+  width: 16px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(102, 84, 108, 0.46), transparent);
 }
 
 .scratchSection[data-inview='false'] .crystalGlint,
-.scratchSection[data-inview='false'] .swipeHandTrack,
-.scratchSection[data-inview='false'] .swipeTouchHalo {
+.scratchSection[data-inview='false'] .scratchTrailStroke,
+.scratchSection[data-inview='false'] .scratchCoinPuck,
+.scratchSection[data-inview='false'] .scratchCoinRipple {
   animation-play-state: paused;
 }
 
-@keyframes swipeGlide {
-  0%, 100% {
-    transform: translateX(-14px) rotate(-8deg);
+@keyframes zigzagTrailDraw {
+  0%, 8% {
+    stroke-dashoffset: 100;
+    opacity: 0;
   }
-  50% {
-    transform: translateX(14px) rotate(8deg);
+  12% {
+    opacity: 0.95;
+  }
+  32% {
+    stroke-dashoffset: 66;
+    opacity: 1;
+  }
+  56% {
+    stroke-dashoffset: 33;
+    opacity: 1;
+  }
+  78% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  92%, 100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
   }
 }
 
-@keyframes touchRipple {
+@keyframes zigzagCoinGlide {
+  0% {
+    transform: translate3d(22px, 14px, 0) scale(0.84);
+    opacity: 0;
+  }
+  8% {
+    transform: translate3d(22px, 14px, 0) scale(1);
+    opacity: 1;
+  }
+  32% {
+    transform: translate3d(84px, 12px, 0) scale(1.03);
+    opacity: 1;
+  }
+  56% {
+    transform: translate3d(24px, 37px, 0) scale(1);
+    opacity: 1;
+  }
+  78% {
+    transform: translate3d(86px, 36px, 0) scale(1.04);
+    opacity: 1;
+  }
+  90%, 100% {
+    transform: translate3d(86px, 36px, 0) scale(0.86);
+    opacity: 0;
+  }
+}
+
+@keyframes coinHaloPulse {
   0%, 100% {
     opacity: 0.45;
-    transform: scale(0.85);
+    transform: scale(0.88);
   }
   50% {
-    opacity: 0.9;
-    transform: scale(1.22);
+    opacity: 0.95;
+    transform: scale(1.18);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .swipeHandTrack,
-  .swipeTouchHalo {
+  .scratchTrailStroke {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 0.85;
+  }
+  .scratchCoinPuck {
+    animation: none;
+    transform: translate3d(86px, 36px, 0);
+  }
+  .scratchCoinRipple {
     animation: none;
   }
 }

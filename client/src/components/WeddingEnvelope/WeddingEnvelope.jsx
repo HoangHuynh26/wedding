@@ -1,5 +1,4 @@
 import React, { useId } from 'react';
-import { localizeInviterName } from '../../config/chineseInvitation';
 import weddingConfig from '../../config/weddingConfig';
 import { useLanguage } from '../../context/LanguageContext';
 import useInvitationParams from '../../hooks/useInvitationParams';
@@ -33,51 +32,106 @@ const RISING_SPARKLES = [
   { id: 's22', kind: 'star', left: '71%', size: 16, dur: '6.1s', delay: '-0.4s', blink: '1.4s', drift: '-10px' },
 ];
 
-export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
+export default function WeddingEnvelope({
+  phase,
+  onOpen,
+  badgeReady = true,
+  invitationReady = true,
+  loadProgress = 100,
+  onLayersReadyChange,
+}) {
   const headingId = useId();
-  const { language, t, media, cmsSettings } = useLanguage();
-  const { guestName, inviterName } = useInvitationParams();
+  const { t, media } = useLanguage();
+  const { guestName } = useInvitationParams();
   const pocketImgRef = React.useRef(null);
   const flapImgRef = React.useRef(null);
-  const [envelopeReady, setEnvelopeReady] = React.useState(false);
+  const sealImgRef = React.useRef(null);
+  const onLayersReadyRef = React.useRef(onLayersReadyChange);
+  onLayersReadyRef.current = onLayersReadyChange;
+
+  const [pocketReady, setPocketReady] = React.useState(false);
+  const [flapReady, setFlapReady] = React.useState(false);
+  const [sealReady, setSealReady] = React.useState(false);
+  const [curtainReady, setCurtainReady] = React.useState(false);
+  const [bowReady, setBowReady] = React.useState(false);
+
+  const decodeImg = React.useCallback((el, markDone) => {
+    if (!el) {
+      markDone(true);
+      return;
+    }
+    if (typeof el.decode === 'function' && el.naturalWidth > 0) {
+      el.decode().then(() => markDone(true), () => markDone(true));
+    } else {
+      markDone(true);
+    }
+  }, []);
 
   React.useLayoutEffect(() => {
     const pEl = pocketImgRef.current;
     const fEl = flapImgRef.current;
-    if (pEl?.complete && pEl.naturalWidth > 0 && fEl?.complete && fEl.naturalWidth > 0) {
-      setEnvelopeReady(true);
-      return undefined;
-    }
-    const timer = window.setTimeout(() => setEnvelopeReady(true), 220);
-    return () => window.clearTimeout(timer);
+    const sEl = sealImgRef.current;
+    if (pEl?.complete && pEl.naturalWidth > 0) setPocketReady(true);
+    if (fEl?.complete && fEl.naturalWidth > 0) setFlapReady(true);
+    if (sEl?.complete && sEl.naturalWidth > 0) setSealReady(true);
+
+    const outerFallback = window.setTimeout(() => {
+      setPocketReady(true);
+      setFlapReady(true);
+      setSealReady(true);
+    }, 5000);
+    const innerFallback = window.setTimeout(() => {
+      setCurtainReady(true);
+      setBowReady(true);
+    }, 6500);
+
+    return () => {
+      window.clearTimeout(outerFallback);
+      window.clearTimeout(innerFallback);
+    };
   }, []);
 
-  const checkImagesReady = React.useCallback(() => {
-    const pEl = pocketImgRef.current;
-    const fEl = flapImgRef.current;
-    if ((!pEl || pEl.complete) && (!fEl || fEl.complete)) {
-      setEnvelopeReady(true);
-    }
-  }, []);
-
-  const inviterLabel = React.useMemo(
-    () => localizeInviterName(inviterName, language, cmsSettings),
-    [inviterName, language, cmsSettings]
+  const handlePocketLoad = React.useCallback(
+    () => decodeImg(pocketImgRef.current, setPocketReady),
+    [decodeImg]
   );
+  const handleFlapLoad = React.useCallback(
+    () => decodeImg(flapImgRef.current, setFlapReady),
+    [decodeImg]
+  );
+  const handleSealLoad = React.useCallback(
+    () => decodeImg(sealImgRef.current, setSealReady),
+    [decodeImg]
+  );
+  const handleCurtainReady = React.useCallback(() => setCurtainReady(true), []);
+  const handleBowReady = React.useCallback(() => setBowReady(true), []);
+
+  const envelopeReady = pocketReady && flapReady && sealReady;
+  const veilLayersReady = envelopeReady && curtainReady && bowReady;
+
+  React.useEffect(() => {
+    onLayersReadyRef.current?.(veilLayersReady);
+  }, [veilLayersReady]);
+
   const sealed = phase === 'sealed';
+  const allReadyToOpen = veilLayersReady && badgeReady && invitationReady;
+  const canOpen = sealed && allReadyToOpen;
+  const weaveSrc = media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp';
   const tapLabel = t.envelope?.tapToOpen || weddingConfig.invitation.openLabel;
+  const loadingLabel = t.envelope?.loadingLabel || 'Đang tải thiệp mời';
 
   return (
     <section
       className={styles.experience}
       data-phase={phase}
       data-envelope-ready={envelopeReady ? 'true' : 'false'}
+      data-can-open={canOpen ? 'true' : 'false'}
       aria-labelledby={headingId}
     >
       <div className={styles.folioStage}>
         <div className={styles.silkVeilSystem} aria-hidden="true">
-          <OrganzaWrap opening={!sealed} />
-          <OrganzaBow opening={!sealed} />
+          <OrganzaWrap opening={!sealed} weaveSrc={weaveSrc} onReady={handleCurtainReady} />
+          <OrganzaBow opening={!sealed} onReady={handleBowReady} />
         </div>
 
         {/* LAYER 3: Sculpted 3D Veined Ginkgo-Petal Envelope & Organic Oval Mauve-Taupe HH Wax Seal */}
@@ -98,8 +152,8 @@ export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
                 fetchPriority="high"
                 decoding="sync"
                 draggable={false}
-                onLoad={checkImagesReady}
-                onError={checkImagesReady}
+                onLoad={handlePocketLoad}
+                onError={() => setPocketReady(true)}
               />
             </picture>
             <div className={styles.petalSatinSheen} />
@@ -122,8 +176,8 @@ export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
                   fetchPriority="high"
                   decoding="sync"
                   draggable={false}
-                  onLoad={checkImagesReady}
-                  onError={checkImagesReady}
+                  onLoad={handleFlapLoad}
+                  onError={() => setFlapReady(true)}
                 />
               </picture>
               <div className={styles.flapTopShade} />
@@ -133,6 +187,7 @@ export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
             <div className={styles.waxSealAnchor}>
               <div className={styles.waxSealWrap}>
                 <img
+                  ref={sealImgRef}
                   src={media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp?v=4'}
                   alt=""
                   className={styles.waxSealImg}
@@ -140,6 +195,8 @@ export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
                   fetchPriority="high"
                   decoding="sync"
                   draggable={false}
+                  onLoad={handleSealLoad}
+                  onError={() => setSealReady(true)}
                 />
               </div>
             </div>
@@ -182,13 +239,14 @@ export default function WeddingEnvelope({ phase, onOpen, badgeReady = true }) {
           </div>
         )}
 
-        {/* Full accessible tap trigger over the sealed envelope & wax seal */}
+        {/* Full accessible tap trigger over the sealed envelope & wax seal — strictly locked until 100% loaded */}
         <button
           type="button"
           className={styles.openerBtn}
-          onClick={onOpen}
-          disabled={!sealed || !badgeReady}
-          aria-label={tapLabel}
+          onClick={canOpen ? onOpen : undefined}
+          disabled={!canOpen}
+          aria-busy={!allReadyToOpen}
+          aria-label={allReadyToOpen ? tapLabel : loadingLabel}
         />
       </div>
     </section>

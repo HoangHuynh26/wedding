@@ -1,13 +1,12 @@
-import React, { createContext, useContext, useState, useRef, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { getOpeningCatchUpTime, OPENING_CLIMAX_MS } from '../components/WeddingEnvelope/openingTiming';
 import { getOpeningClimax } from '../config/openingMusic';
 import weddingConfig from '../config/weddingConfig';
 import { resolveInvitationSide } from './LanguageContext';
-import { useCmsStore } from '../store/cmsStore';
+import { resolveEffectivePlaylist, useCmsStore } from '../store/cmsStore';
 
 const AudioContext = createContext(null);
-const playlist = weddingConfig.playlist || [];
 const openingLengthSec = OPENING_CLIMAX_MS / 1000;
 const minimumPlaybackReadyState = 3; // HAVE_FUTURE_DATA
 const unavailableOpening = { status: 'failed', seconds: null, climaxSec: null };
@@ -61,6 +60,7 @@ function catchUpOpening(audio, run) {
 export function AudioProvider({ children }) {
   const location = useLocation();
   const { settings: cms } = useCmsStore();
+  const playlist = useMemo(() => resolveEffectivePlaylist(cms?.music), [cms?.music]);
   const isGroomSide = resolveInvitationSide(location.pathname, location.search) === 'groom';
   const configuredDefaultId =
     (isGroomSide ? cms?.music?.groomDefaultSongId : cms?.music?.brideDefaultSongId) ||
@@ -222,7 +222,7 @@ export function AudioProvider({ children }) {
       ? playlist.find((song) => song.id.toLowerCase() === trackOrId.toLowerCase()) || defaultTrack
       : trackOrId;
     if (track) selectTrack(track, autoPlay);
-  }, [defaultTrack, selectTrack]);
+  }, [defaultTrack, playlist, selectTrack]);
 
   const playOpeningAudio = useCallback(({ reducedMotion = false } = {}) => {
     const audio = audioRef.current;

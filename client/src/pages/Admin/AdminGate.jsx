@@ -159,9 +159,13 @@ export default function AdminGate() {
         }
       } catch (requestError) {
         if (controller.signal.aborted) return;
-        if (requestError?.status === 401) {
+        if (requestError?.status === 401 || requestError?.status === 403) {
           clearAdminSession(saved.token);
-          setRestoreError('Phiên đăng nhập đã hết hạn. Vui lòng nhập lại mã truy cập.');
+          setRestoreError(
+            requestError?.status === 403
+              ? requestError.message || 'Tài khoản Admin này đã bị khóa quyền truy cập.'
+              : 'Phiên đăng nhập đã hết hạn. Vui lòng nhập lại mã truy cập.'
+          );
         }
       }
     }

@@ -197,11 +197,16 @@
 
 @media (min-width: 768px) {
   .invitationCard {
+    background-color: #ffffff;
     border-radius: 28px;
     box-shadow: 0 25px 70px rgba(15, 23, 42, 0.08),
       0 0 50px rgba(148, 163, 184, 0.12);
     border: 1px solid rgba(226, 232, 240, 0.85);
     max-width: clamp(620px, 68vw, 720px);
+  }
+
+  .topPhotoFrame {
+    border-radius: 28px 28px 0 0;
   }
 }
 
@@ -383,7 +388,7 @@
   margin-top: 1.25rem;
   padding: 0.55rem 1.35rem;
   border-radius: 10px;
-  background: #faf8fb;
+  background: #ffffff;
   border: 1px solid rgba(114, 102, 122, 0.24);
   box-shadow: 0 4px 15px rgba(58, 48, 66, 0.05);
 }
@@ -1003,6 +1008,7 @@
   }
 
   .invitationCard {
+    background-color: #ffffff;
     max-width: 480px;
     border-radius: 20px;
   }
@@ -1014,6 +1020,7 @@
   }
 
   .cardContentBody {
+    background-color: #ffffff;
     padding: 2.35rem 2rem 2.75rem;
   }
 

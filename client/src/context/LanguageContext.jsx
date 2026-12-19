@@ -2,7 +2,15 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { chineseNames } from '../config/chineseInvitation';
 import weddingConfig from '../config/weddingConfig';
-import { DEFAULT_MEDIA_SLOTS, buildDefaultRsvpSideOptions, useCmsStore } from '../store/cmsStore';
+import {
+  DEFAULT_MEDIA_SLOTS,
+  buildDefaultRsvpSideOptions,
+  evaluateSideRsvpLock,
+  resolveEffectivePlaylist,
+  resolveSectionVisibility,
+  useCmsStore,
+} from '../store/cmsStore';
+import { groomInvitationTitle } from '../utils/groomInvitationTitle.js';
 
 const LanguageContext = createContext(null);
 const englishCouple = {
@@ -95,7 +103,7 @@ export const groomVenueConfig = {
 
 export const groomTranslations = {
   vi: {
-    pageTitle: 'Lễ Thành Hôn | Đình Huy & Thu Hiền • 24.01.2027',
+    pageTitle: 'Lễ Tân Hôn | Đình Huy & Thu Hiền • 24.01.2027',
     envelope: {
       header: 'THIỆP MỜI LỄ THÀNH HÔN',
       ceremonyHeading: 'LỄ THÀNH HÔN',
@@ -371,11 +379,17 @@ export const translations = {
       defaultGuest: 'Quý Khách Quý',
       invitation: 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Vu Quy của chúng mình.',
       tapToOpen: 'Chạm vào con dấu để mở thiệp',
+      loadingLabel: 'Đang tải thiệp mời',
       audioNote: '(Giai điệu tình yêu sẽ tự động ngân vang khi mở thiệp)',
     },
     hero: {
       subtitle: 'Save the Date',
       scroll: 'Cuộn xuống để khám phá',
+      viewMore: 'Xem thêm',
+      swipeUpTitle: 'Vuốt lên',
+      swipeUpHint: 'Vuốt lên để xem tiếp nội dung thiệp',
+      scrollDownTitle: 'Cuộn xuống',
+      scrollDownHint: 'Cuộn xuống để xem tiếp nội dung thiệp',
       date: '17.01.2027',
       venueTitle: 'Tư Gia Nhà Gái',
       cityCaps: 'PHƯỜNG TRẢNG DÀI, THÀNH PHỐ ĐỒNG NAI',
@@ -602,6 +616,8 @@ export const translations = {
       joining: 'BẠN SẼ ĐẾN CHUNG VUI CHỨ?',
       formTitle: 'Xác Nhận Tham Dự',
       formSubtitle: 'Để gia đình chuẩn bị chu đáo nhất, xin Quý khách vui lòng xác nhận trước ngày 05.01.2027.',
+      guestInfoHeading: 'THÔNG TIN KHÁCH MỜI',
+      wishColumnHeading: 'LỜI CHÚC DÀNH CHO CÔ DÂU CHÚ RỂ',
       nameLabel: 'Họ và Tên của bạn *',
       namePlaceholder: 'Ví dụ: Nguyễn Văn Nam',
       locationLabel: 'Bạn đến từ đâu? (Tỉnh / Thành phố) *',
@@ -610,6 +626,12 @@ export const translations = {
       sideBride: 'Nhà Gái (Cô Dâu)',
       sideGroom: 'Nhà Trai (Chú Rể)',
       sideMutual: 'Cả hai (Bạn chung)',
+      guestCountLabel: 'Số người tham dự *',
+      guestCountPlaceholder: '-- Chọn số người tham dự --',
+      guestCountUnit: 'người',
+      guestCountUnitSingular: 'người',
+      guestCountSummary: 'Số người tham dự:',
+      validationGuestCountRequired: 'Vui lòng chọn số người tham dự',
       messageLabel: 'Gửi lời chúc mừng đến cặp đôi',
       messagePlaceholder: 'Gửi lời chúc mừng...',
       submitBtn: 'TÔI SẼ ĐẾN CHUNG VUI',
@@ -630,9 +652,23 @@ export const translations = {
       fromLabel: 'Nơi đến:',
       sideSummary: 'Khách của:',
       messageSummary: 'Lời chúc:',
-      statusLabel: 'Tình trạng:',
+      statusLabel: 'Trạng thái:',
       statusConfirmed: 'Đã xác nhận tham dự ✓',
       resetBtn: 'Gửi phản hồi mới hoặc đăng ký cho người thân',
+      editWishBtn: 'Chỉnh sửa lời chúc',
+      undoWishBtn: 'Hoàn tác để viết lời chúc mới',
+      undoingWish: 'Đang hoàn tác...',
+      cancelEditBtn: 'Hủy chỉnh sửa',
+      updateWishBtn: 'LƯU CHỈNH SỬA LỜI CHÚC',
+      updatingWish: 'Đang cập nhật lời chúc...',
+      savedPersonalizedHint: 'Lời chúc từ thiệp mời riêng của bạn đã được lưu lại.',
+      savedPublicHint: 'Thông tin xác nhận và lời chúc của bạn đã được lưu trên thiết bị này.',
+      lockedError: 'Thời hạn gửi hoặc chỉnh sửa lời chúc đã kết thúc.',
+      lockedThankYouTitle: 'Lời Cảm Ơn',
+      lockedFromBothTag: 'TỪ CÔ DÂU & CHÚ RỂ',
+      lockedSwipeHint: 'Kéo, vuốt ngang hoặc lăn chuột để xem các lời chúc phúc',
+      lockedGuestOfPrefix: 'Khách của',
+      lockedEmptyWishes: 'Cảm ơn Quý khách đã gửi trọn tình cảm yêu thương đến hai đứa mình.',
     },
     contact: {
       tag: 'LIÊN HỆ & HỖ TRỢ',
@@ -673,6 +709,7 @@ export const translations = {
       reopen: 'Xem lại thiệp cưới',
     },
     footer: {
+      credit: 'Thiệp cưới do {name} thiết kế',
       line1: 'Cảm ơn Quý khách đã hiện diện và cùng chia sẻ niềm vui trong ngày đặc biệt này.',
       line2: 'Sự hiện diện của Quý khách chính là món quà ý nghĩa nhất dành cho chúng tôi.',
       thankYou: 'Thank you!',
@@ -681,7 +718,10 @@ export const translations = {
     },
     notFound: {
       title: 'Trang Không Tồn Tại',
-      description: 'Trang bạn tìm kiếm không tồn tại hoặc đã được chuyển hướng. Mời bạn trở về trang thiệp cưới chính.',
+      description: [
+        'Trang bạn tìm kiếm không tồn tại hoặc đã được chuyển hướng.',
+        'Mời bạn trở về trang thiệp cưới chính.',
+      ],
       backHome: 'Về Trang Thiệp Cưới',
     },
   },
@@ -699,11 +739,17 @@ export const translations = {
       defaultGuest: 'Distinguished Guest',
       invitation: "We warmly invite you to our wedding reception, hosted by the bride's family.",
       tapToOpen: 'Tap the seal to open the invitation',
+      loadingLabel: 'Loading invitation',
       audioNote: '(Romantic background melody plays automatically upon opening)',
     },
     hero: {
       subtitle: 'Save the Date',
       scroll: 'Scroll to explore',
+      viewMore: 'See more',
+      swipeUpTitle: 'Swipe up',
+      swipeUpHint: 'Swipe up to view the rest of the invitation',
+      scrollDownTitle: 'Scroll down',
+      scrollDownHint: 'Scroll down to view the rest of the invitation',
       date: '17.01.2027',
       venueTitle: "Bride's Family Residence",
       cityCaps: 'TRANG DAI WARD, DONG NAI CITY',
@@ -918,6 +964,8 @@ export const translations = {
       joining: 'WILL YOU BE JOINING US?',
       formTitle: 'Confirm Attendance',
       formSubtitle: 'Please confirm your attendance before January 5, 2027, so our family can prepare for your visit.',
+      guestInfoHeading: 'GUEST INFORMATION',
+      wishColumnHeading: 'WISHES FOR THE BRIDE & GROOM',
       nameLabel: 'Your Full Name *',
       namePlaceholder: 'e.g. Emily Johnson / Nguyen Van Nam',
       locationLabel: 'Where are you coming from? (Province / City) *',
@@ -926,6 +974,12 @@ export const translations = {
       sideBride: "Bride's Side",
       sideGroom: "Groom's Side",
       sideMutual: 'Both / Mutual Friends',
+      guestCountLabel: 'Number of Guests *',
+      guestCountPlaceholder: '-- Select number of guests --',
+      guestCountUnit: 'guests',
+      guestCountUnitSingular: 'guest',
+      guestCountSummary: 'Guests attending:',
+      validationGuestCountRequired: 'Please select the number of guests',
       messageLabel: 'Wedding Wish / Message for the Couple',
       messagePlaceholder: 'Write your wedding wishes here...',
       submitBtn: "YES, I'LL BE THERE",
@@ -949,6 +1003,20 @@ export const translations = {
       statusLabel: 'Status:',
       statusConfirmed: 'Attendance Confirmed ✓',
       resetBtn: 'Send another RSVP or register for a family member',
+      editWishBtn: 'Edit wish',
+      undoWishBtn: 'Undo to write a new wish',
+      undoingWish: 'Undoing...',
+      cancelEditBtn: 'Cancel editing',
+      updateWishBtn: 'SAVE UPDATED WISH',
+      updatingWish: 'Updating wish...',
+      savedPersonalizedHint: 'Your wedding wish from this personalized invitation has been saved.',
+      savedPublicHint: 'Your confirmation and wedding wish have been saved on this device.',
+      lockedError: 'The submission and editing window for wedding wishes has closed.',
+      lockedThankYouTitle: 'Thank You',
+      lockedFromBothTag: 'FROM THE BRIDE & GROOM',
+      lockedSwipeHint: 'Drag, swipe horizontally, or scroll to browse wedding wishes',
+      lockedGuestOfPrefix: 'Guest of',
+      lockedEmptyWishes: 'Thank you for showering the two of us with your warm love and blessings.',
     },
     contact: {
       tag: 'CONTACT & ASSISTANCE',
@@ -989,6 +1057,7 @@ export const translations = {
       reopen: 'Reopen Sealed Envelope',
     },
     footer: {
+      credit: 'Powered by {name}',
       line1: 'Thank you for your presence and for sharing the joy with us on this special day.',
       line2: 'Your presence is truly the most meaningful gift to us.',
       thankYou: 'Thank you!',
@@ -997,7 +1066,10 @@ export const translations = {
     },
     notFound: {
       title: 'Page Not Found',
-      description: 'The page you are looking for does not exist or has been moved. Please return to the main wedding invitation.',
+      description: [
+        'The page you are looking for does not exist or has been moved.',
+        'Please return to the main wedding invitation.',
+      ],
       backHome: 'Back to Wedding Invitation',
     },
   },
@@ -1015,11 +1087,17 @@ export const translations = {
       defaultGuest: '尊贵的宾客',
       invitation: '谨以满怀喜悦之心，诚邀您拨冗莅临参加女方婚礼仪式暨喜宴，共证幸福时刻。',
       tapToOpen: '轻触火漆印开启请柬',
+      loadingLabel: '正在加载请柬',
       audioNote: '（开启请柬后将自动播放浪漫婚礼音乐）',
     },
     hero: {
       subtitle: 'Save the Date',
       scroll: '向下滑动探索',
+      viewMore: '查看更多',
+      swipeUpTitle: '向上滑动',
+      swipeUpHint: '向上滑动继续查看请柬内容',
+      scrollDownTitle: '向下滚动',
+      scrollDownHint: '向下滚动继续查看请柬内容',
       date: '17.01.2027',
       venueTitle: '女方府邸',
       cityCaps: '越南同奈市 · 长台坊',
@@ -1234,6 +1312,8 @@ export const translations = {
       joining: '诚盼您的光临！',
       formTitle: '出席回执确认',
       formSubtitle: '为便于家人周全准备席位与招待，烦请您于 2027年01月05日 前确认出席。',
+      guestInfoHeading: '宾客信息',
+      wishColumnHeading: '送给新娘与新郎的祝福',
       nameLabel: '您的姓名 *',
       namePlaceholder: '例如：王伟、李明',
       locationLabel: '您来自哪里？（省／市）*',
@@ -1242,6 +1322,12 @@ export const translations = {
       sideBride: '女方亲友（新娘方）',
       sideGroom: '男方亲友（新郎方）',
       sideMutual: '双方共同好友',
+      guestCountLabel: '出席人数 *',
+      guestCountPlaceholder: '-- 请选择出席人数 --',
+      guestCountUnit: '位',
+      guestCountUnitSingular: '位',
+      guestCountSummary: '出席人数：',
+      validationGuestCountRequired: '请选择出席人数',
       messageLabel: '送给新人的祝福寄语',
       messagePlaceholder: '请写下您送给新人的新婚祝福…',
       submitBtn: '确认出席喜宴',
@@ -1265,6 +1351,20 @@ export const translations = {
       statusLabel: '回执状态：',
       statusConfirmed: '已确认出席 ✓',
       resetBtn: '提交新的回执或为亲友登记',
+      editWishBtn: '修改祝福语',
+      undoWishBtn: '撤回并重新撰写祝福',
+      undoingWish: '正在撤回...',
+      cancelEditBtn: '取消修改',
+      updateWishBtn: '保存修改的祝福',
+      updatingWish: '正在更新祝福...',
+      savedPersonalizedHint: '您在此专属请柬上的祝福与回执已为您保存。',
+      savedPublicHint: '您的出席回执与祝福语已保存在此设备上。',
+      lockedError: '祝福语提交与修改时间已截止。',
+      lockedThankYouTitle: '诚挚感谢',
+      lockedFromBothTag: '新娘与新郎敬上',
+      lockedSwipeHint: '左右滑动、拖动或滚动滚轮浏览亲友祝福',
+      lockedGuestOfPrefix: '宾客归属',
+      lockedEmptyWishes: '衷心感谢各位亲友给予我们俩满满的关爱与新婚祝福。',
     },
     contact: {
       tag: '联系与协助',
@@ -1305,6 +1405,7 @@ export const translations = {
       reopen: '重新查看请柬封面',
     },
     footer: {
+      credit: '请柬由 {name} 设计',
       line1: '感谢您的莅临，与我们共同分享这特别之日的喜悦。',
       line2: '您的到来，便是赐予我们最珍贵、最有意义的礼物。',
       thankYou: 'Thank you!',
@@ -1313,7 +1414,7 @@ export const translations = {
     },
     notFound: {
       title: '页面不存在',
-      description: '您访问的页面不存在或已被移动，请返回主婚礼请柬页面。',
+      description: ['您访问的页面不存在或已被移动，请返回主婚礼请柬页面。'],
       backHome: '返回婚礼请柬',
     },
   },
@@ -1459,7 +1560,9 @@ export function LanguageProvider({ children }) {
       if (auxLang.seo) {
         const dynTitle = isGroomSide ? auxLang.seo.groomPageTitle : auxLang.seo.bridePageTitle;
         const dynDesc = isGroomSide ? auxLang.seo.groomDescription : auxLang.seo.brideDescription;
-        if (dynTitle) next.pageTitle = dynTitle;
+        if (dynTitle) {
+          next.pageTitle = isGroomSide && language === 'vi' ? groomInvitationTitle(dynTitle) : dynTitle;
+        }
         if (dynDesc) next.envelope.invitation = dynDesc;
       }
     }
@@ -1609,6 +1712,97 @@ export function LanguageProvider({ children }) {
       });
   }, [cms, isGroomSide, language, t.rsvp]);
 
+  const [lockClockNow, setLockClockNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLockClockNow(Date.now());
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const rsvpGuestCountConfig = React.useMemo(() => {
+    const activeSideKey = isGroomSide ? 'groom' : 'bride';
+    const sideCfg = cms?.[activeSideKey] || {};
+    const sideLoc = language === 'vi' ? sideCfg : sideCfg?.i18n?.[language] || {};
+    const enabled = sideCfg.rsvpGuestCountEnabled !== false;
+    const rawMax = Number(sideCfg.rsvpGuestCountMax);
+    const max = Number.isInteger(rawMax) && rawMax >= 1 && rawMax <= 10 ? rawMax : 4;
+    const label =
+      (typeof sideLoc.rsvpGuestCountLabel === 'string' && sideLoc.rsvpGuestCountLabel.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpGuestCountLabel === 'string' &&
+        sideCfg.rsvpGuestCountLabel.trim()) ||
+      t.rsvp.guestCountLabel ||
+      'Số người tham dự *';
+    const placeholder =
+      (typeof sideLoc.rsvpGuestCountPlaceholder === 'string' &&
+        sideLoc.rsvpGuestCountPlaceholder.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpGuestCountPlaceholder === 'string' &&
+        sideCfg.rsvpGuestCountPlaceholder.trim()) ||
+      t.rsvp.guestCountPlaceholder ||
+      '-- Chọn số người tham dự --';
+    return { enabled, max, label, placeholder };
+  }, [cms, isGroomSide, language, t]);
+
+  const rsvpLockConfig = React.useMemo(() => {
+    const activeSideKey = isGroomSide ? 'groom' : 'bride';
+    const sideCfg = cms?.[activeSideKey] || {};
+    const sideLoc = language === 'vi' ? sideCfg : sideCfg?.i18n?.[language] || {};
+    const lockEval = evaluateSideRsvpLock(sideCfg, lockClockNow);
+
+    const firstShort = isGroomSide ? groom.shortName : bride.shortName;
+    const secondShort = isGroomSide ? bride.shortName : groom.shortName;
+
+    const defaultTitle =
+      t.rsvp?.lockedThankYouTitle ||
+      (language === 'en' ? 'Thank You' : language === 'zh' ? '诚挚感谢' : 'Lời Cảm Ơn');
+
+    const defaultMessage =
+      language === 'en'
+        ? `From the bottom of our hearts, ${firstShort} & ${secondShort} sincerely thank you for your warm affection and wonderful wedding blessings for both of us.`
+        : language === 'zh'
+          ? `谨自内心深处，${firstShort}与${secondShort}向您致以最诚挚的谢意，感谢您给予我们俩的深厚情谊与美好新婚祝福。`
+          : `Từ tận đáy lòng, ${firstShort} & ${secondShort} xin gửi lời cảm ơn chân thành nhất đến Quý khách vì những tình cảm yêu thương và lời chúc phúc tốt đẹp dành cho hai đứa mình.`;
+
+    const customTitle =
+      typeof sideLoc?.rsvpThankYouTitle === 'string' && sideLoc.rsvpThankYouTitle.trim()
+        ? sideLoc.rsvpThankYouTitle.trim()
+        : typeof sideCfg?.rsvpThankYouTitle === 'string' &&
+            sideCfg.rsvpThankYouTitle.trim() &&
+            language === 'vi'
+          ? sideCfg.rsvpThankYouTitle.trim()
+          : defaultTitle;
+
+    const customMessage =
+      typeof sideLoc?.rsvpThankYouMessage === 'string' && sideLoc.rsvpThankYouMessage.trim()
+        ? sideLoc.rsvpThankYouMessage.trim()
+        : typeof sideCfg?.rsvpThankYouMessage === 'string' &&
+            sideCfg.rsvpThankYouMessage.trim() &&
+            language === 'vi'
+          ? sideCfg.rsvpThankYouMessage.trim()
+          : defaultMessage;
+
+    return {
+      ...lockEval,
+      side: activeSideKey,
+      thankYouTitle: customTitle,
+      thankYouMessage: customMessage,
+      coupleSignature: `${firstShort} & ${secondShort}`,
+    };
+  }, [cms, isGroomSide, language, lockClockNow, bride.shortName, groom.shortName, t.rsvp]);
+
+  const sectionVisibility = React.useMemo(() => {
+    const activeSideKey = isGroomSide ? 'groom' : 'bride';
+    return resolveSectionVisibility(cms?.[activeSideKey]?.sectionVisibility);
+  }, [cms, isGroomSide]);
+
+  const effectivePlaylist = React.useMemo(
+    () => resolveEffectivePlaylist(cms?.music),
+    [cms?.music]
+  );
+
   // Keep <html lang="...">, document.title, and Open Graph meta tags synced with active side & language
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -1631,13 +1825,16 @@ export function LanguageProvider({ children }) {
                 ? '新婚喜宴请柬'
                 : '女方婚礼请柬'
               : isGroomSide
-                ? 'Thiệp Mời Lễ Thành Hôn'
+                ? 'Thiệp Mời Lễ Tân Hôn'
                 : 'Thiệp Mời Lễ Vu Quy');
         const dateStr = t.hero?.date || (isGroomSide ? '24.01.2027' : '17.01.2027');
         const seoCfg = cms?.auxiliary?.[language]?.seo;
         const customPageTitle = isGroomSide ? seoCfg?.groomPageTitle : seoCfg?.bridePageTitle;
-        document.title = customPageTitle || `${suffix} | ${firstFull} & ${secondFull} • ${dateStr}`;
-        const dynamicOgTitle = customPageTitle || `${firstFull} & ${secondFull} — ${suffix}`;
+        const pageTitle = customPageTitle || `${suffix} | ${firstFull} & ${secondFull} • ${dateStr}`;
+        const ogTitle = customPageTitle || `${firstFull} & ${secondFull} — ${suffix}`;
+        const isVietnameseGroom = isGroomSide && language === 'vi';
+        document.title = isVietnameseGroom ? groomInvitationTitle(pageTitle) : pageTitle;
+        const dynamicOgTitle = isVietnameseGroom ? groomInvitationTitle(ogTitle) : ogTitle;
         const dynamicDesc = t.envelope?.invitation || '';
 
         const setMeta = (selector, value) => {
@@ -1686,6 +1883,10 @@ export function LanguageProvider({ children }) {
         galleryPhotos,
         storyMilestones,
         rsvpSideOptions,
+        rsvpLockConfig,
+        rsvpGuestCountConfig,
+        sectionVisibility,
+        effectivePlaylist,
         cmsSettings: cms,
         hasCachedDbSettings: settingsRevision !== null,
         hydratedFromServer,

@@ -1,3 +1,5 @@
+import { groomInvitationTitle } from '../../client/src/utils/groomInvitationTitle.js';
+
 /**
  * Netlify Edge Function: Dynamic Side-Aware & Language-Aware Open Graph Meta Tags
  * Ensures Zalo, Facebook, Messenger, iMessage, Telegram, and WhatsApp link previews show:
@@ -171,8 +173,8 @@ export default async (request, context) => {
       const groomDate = gCms.dateShort || '24.01.2027';
       const groomHall = gCms.venueHall || 'Nhà Hàng White Palace';
       if (isGroomSide) {
-        pageTitle = seoAux.groomPageTitle || `Lễ Thành Hôn | ${groomFull} & ${brideFull} • ${groomDate}`;
-        ogTitle = `${groomFull} & ${brideFull} — ${gCms.cardTitle || 'Thiệp Mời Lễ Thành Hôn'}`;
+        pageTitle = groomInvitationTitle(seoAux.groomPageTitle || `Lễ Tân Hôn | ${groomFull} & ${brideFull} • ${groomDate}`);
+        ogTitle = `${groomFull} & ${brideFull} — ${groomInvitationTitle(gCms.cardTitle || 'Thiệp Mời Lễ Tân Hôn')}`;
         ogDesc = guestRaw
           ? `Trân trọng kính mời ${guestRaw} đến dự tiệc mừng ${gCms.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShort} & ${brideShort} — ${groomDate} tại ${groomHall}.`
           : (seoAux.groomDescription || `Trân trọng kính mời Quý Khách đến dự tiệc mừng ${gCms.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShort} & ${brideShort} — ${groomDate} tại ${groomHall}.`);

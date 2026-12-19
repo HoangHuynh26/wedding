@@ -1,11 +1,14 @@
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import weddingConfig from '../config/weddingConfig';
+import { resolveEffectivePlaylist, useCmsStore } from '../store/cmsStore';
 import {
   decodeUtf8Base64Url,
   repairCorruptedParam,
   resolveInviterSlug,
 } from '../utils/invitationCodec';
+
+export const VerifiedGuestNameContext = createContext('');
 
 /**
  * Hook to extract and sanitize personalized invitation query parameters.
@@ -16,11 +19,15 @@ import {
  */
 export function useInvitationParams() {
   const location = useLocation();
+  const verifiedGuestName = useContext(VerifiedGuestNameContext);
+  const { settings: cms } = useCmsStore();
+  const effectivePlaylist = useMemo(() => resolveEffectivePlaylist(cms?.music), [cms?.music]);
 
   return useMemo(() => {
     try {
       const searchParams = new URLSearchParams(location.search);
 
+      const inviteId = searchParams.get('inviteId') || '';
       const rawTo64 = searchParams.get('to64') || '';
       const decodedTo64 = rawTo64 ? decodeUtf8Base64Url(rawTo64).trim() : '';
       const rawTo = (
@@ -68,31 +75,33 @@ export function useInvitationParams() {
       }
 
       // Find song in playlist if specified
-      const playlist = weddingConfig.playlist || [];
+      const playlist = effectivePlaylist.length > 0 ? effectivePlaylist : (weddingConfig.playlist || []);
       const defaultSong =
         playlist.find((s) => s.id === weddingConfig.music?.id) || playlist[0] || weddingConfig.music;
       const foundSong = playlist.find((s) => s.id.toLowerCase() === songId);
       const selectedSong = foundSong || defaultSong;
 
       return {
-        guestName: to,
+        inviteId,
+        guestName: verifiedGuestName || to,
         inviterName: from,
-        songId: foundSong ? foundSong.id : '',
+        songId,
         selectedSong,
         lang,
         hasLangParam: Boolean(rawLang),
-        hasPersonalization: Boolean(to || from || songId),
+        hasPersonalization: Boolean(verifiedGuestName || to || from || songId),
       };
     } catch {
       return {
+        inviteId: '',
         guestName: '',
         inviterName: '',
         songId: '',
-        selectedSong: weddingConfig.playlist?.[0] || weddingConfig.music,
+        selectedSong: effectivePlaylist[0] || weddingConfig.playlist?.[0] || weddingConfig.music,
         hasPersonalization: false,
       };
     }
-  }, [location.search]);
+  }, [location.search, effectivePlaylist, verifiedGuestName]);
 }
 
 export default useInvitationParams;

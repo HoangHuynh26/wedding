@@ -1,9 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Phone, MapPin, X } from 'lucide-react';
+import { Phone, MessageCircle, MapPin, X } from 'lucide-react';
 import weddingConfig from '../../config/weddingConfig';
 import { useLanguage } from '../../context/LanguageContext';
 import styles from './MobileQuickActions.module.css';
+
+function formatZaloDigits(rawPhone, fallbackPhone) {
+  let digits = String(rawPhone || fallbackPhone || '').replace(/\D+/g, '');
+  if (digits.startsWith('84') && digits.length >= 11) {
+    digits = `0${digits.slice(2)}`;
+  }
+  return digits || fallbackPhone;
+}
 
 export default function MobileQuickActions() {
   const { t, bride, groom, isGroomSide, venueConfig } = useLanguage();
@@ -126,32 +134,52 @@ export default function MobileQuickActions() {
               </div>
 
               <div className={styles.contactList}>
-                {contactItems.map(({ person, roleLabel, fallbackPhone, fallbackAvatar }) => (
-                  <a
-                    key={roleLabel}
-                    href={`tel:${person.phone?.replace(/\s+/g, '') || fallbackPhone}`}
-                    className={styles.contactItem}
-                    onClick={() => setIsCallOpen(false)}
-                  >
-                    <div className={styles.contactAvatarCol}>
-                      <img
-                        src={person.avatar || fallbackAvatar}
-                        alt={person.name}
-                        className={styles.avatarImg}
-                      />
+                {contactItems.map(({ person, roleLabel, fallbackPhone, fallbackAvatar }) => {
+                  const displayPhone = person.phone || fallbackPhone;
+                  const telPhone = String(displayPhone).replace(/[^\d+]/g, '') || fallbackPhone;
+                  const zaloDigits = formatZaloDigits(displayPhone, fallbackPhone);
+                  const shortLabel = person.shortName || person.name;
+
+                  return (
+                    <div key={roleLabel} className={styles.contactItem}>
+                      <div className={styles.contactAvatarCol}>
+                        <img
+                          src={person.avatar || fallbackAvatar}
+                          alt={person.name}
+                          className={styles.avatarImg}
+                        />
+                      </div>
+                      <div className={styles.contactDetails}>
+                        <span className={styles.contactRole}>
+                          {roleLabel} · {shortLabel}
+                        </span>
+                        <span className={styles.contactNumber}>{displayPhone}</span>
+                      </div>
+                      <div className={styles.contactActions}>
+                        <a
+                          href={`tel:${telPhone}`}
+                          className={styles.callBadge}
+                          onClick={() => setIsCallOpen(false)}
+                          aria-label={`${t.quickActions.callBadge} ${shortLabel}`}
+                        >
+                          <Phone size={12} />
+                          <span>{t.quickActions.callBadge}</span>
+                        </a>
+                        <a
+                          href={`https://zalo.me/${zaloDigits}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={styles.zaloBadge}
+                          onClick={() => setIsCallOpen(false)}
+                          aria-label={`Zalo ${shortLabel}`}
+                        >
+                          <MessageCircle size={12} />
+                          <span>{t.contact?.zaloBtn || 'Zalo'}</span>
+                        </a>
+                      </div>
                     </div>
-                    <div className={styles.contactDetails}>
-                      <span className={styles.contactRole}>
-                        {roleLabel} · {person.shortName || person.name}
-                      </span>
-                      <span className={styles.contactNumber}>{person.phone}</span>
-                    </div>
-                    <div className={styles.callBadge}>
-                      <Phone size={12} />
-                      <span>{t.quickActions.callBadge}</span>
-                    </div>
-                  </a>
-                ))}
+                  );
+                })}
               </div>
             </motion.div>
           </>

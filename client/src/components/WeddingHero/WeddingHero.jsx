@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { ChevronDown } from 'lucide-react';
 import weddingConfig from '../../config/weddingConfig';
 import { useLanguage } from '../../context/LanguageContext';
 import styles from './WeddingHero.module.css';
@@ -20,7 +21,8 @@ const crystals = [
 ];
 
 function CrystalInlay() {
-  const id = useId();
+  const rawId = useId();
+  const id = `crystal-${rawId.replace(/[^a-zA-Z0-9_-]/g, '') || 'inlay'}`;
   return (
     <svg className={styles.inlay} viewBox="0 0 709 1271" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
       <defs>
@@ -50,15 +52,49 @@ function CrystalInlay() {
  * Full-bleed blind-embossed antique roses in all four corners framing a vertical
  * scalloped baroque medallion with airy plum-charcoal editorial & calligraphy typography.
  */
-export default function WeddingHero({ phase, children }) {
+export default function WeddingHero({ phase, showScrollCue, onHeroReady, onViewMore, children }) {
   const { language, t, bride, groom, isGroomSide, eventConfig, media } = useLanguage();
   // Reveal text content ONLY after the bow & silk veil curtains have completely finished opening
   const isRevealed = phase === 'open';
+  const heroImgRef = React.useRef(null);
+  const onHeroReadyRef = React.useRef(onHeroReady);
+  const heroNotifiedRef = React.useRef(false);
+  onHeroReadyRef.current = onHeroReady;
+
+  const notifyHeroReady = React.useCallback(() => {
+    if (heroNotifiedRef.current) return;
+    const imgEl = heroImgRef.current;
+    const done = () => {
+      if (heroNotifiedRef.current) return;
+      heroNotifiedRef.current = true;
+      onHeroReadyRef.current?.();
+    };
+    if (imgEl && typeof imgEl.decode === 'function' && imgEl.naturalWidth > 0) {
+      imgEl.decode().then(done, done);
+    } else {
+      done();
+    }
+  }, []);
+
+  React.useLayoutEffect(() => {
+    const imgEl = heroImgRef.current;
+    if (imgEl?.complete && imgEl.naturalWidth > 0) {
+      notifyHeroReady();
+    }
+  }, [notifyHeroReady]);
 
   const brideDisplay = language === 'zh' ? bride.shortName : (bride.shortName || bride.name);
   const groomDisplay = language === 'zh' ? groom.shortName : (groom.shortName || groom.name);
   const firstDisplay = isGroomSide ? groomDisplay : brideDisplay;
   const secondDisplay = isGroomSide ? brideDisplay : groomDisplay;
+
+  function goToCountdown() {
+    const countdown = document.getElementById('countdown');
+    if (!countdown) return;
+    countdown.focus({ preventScroll: true });
+    countdown.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    onViewMore?.();
+  }
 
   return (
     <section
@@ -84,11 +120,15 @@ export default function WeddingHero({ phase, children }) {
             srcSet={media?.hero_card_bg_tablet?.src || '/mauve-theme/embossed-rose-card-tablet.webp?v=6'}
           />
           <img
+            ref={heroImgRef}
             src={media?.hero_card_bg?.src || '/mauve-theme/embossed-rose-card.webp?v=7'}
             alt=""
             className={styles.embossedBg}
+            loading="eager"
             fetchPriority="high"
-            decoding="async"
+            decoding="sync"
+            onLoad={notifyHeroReady}
+            onError={notifyHeroReady}
           />
         </picture>
 
@@ -109,6 +149,17 @@ export default function WeddingHero({ phase, children }) {
           </time>
 
         </div>
+        {isRevealed && showScrollCue && (
+          <button
+            type="button"
+            className={styles.moreButton}
+            aria-controls="countdown"
+            onClick={goToCountdown}
+          >
+            <ChevronDown size={16} aria-hidden="true" />
+            {t.hero.viewMore}
+          </button>
+        )}
         {children}
       </div>
     </section>

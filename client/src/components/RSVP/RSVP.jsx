@@ -1,11 +1,21 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Check } from 'lucide-react';
+import { Check, PenLine, RotateCcw } from 'lucide-react';
 import rsvpService from '../../services/rsvpService';
 import { useLanguage } from '../../context/LanguageContext';
 import useInvitationParams from '../../hooks/useInvitationParams';
 import { triggerCelebrationFireworks } from '../Fireworks/Fireworks';
+import WeddingWishes from './WeddingWishes';
 import styles from './RSVP.module.css';
+
+function shuffleWishes(wishes) {
+  const shuffled = [...wishes];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]];
+  }
+  return shuffled;
+}
 
 function createSubmissionId() {
   if (!globalThis.crypto?.getRandomValues) return undefined;
@@ -13,15 +23,77 @@ function createSubmissionId() {
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join('-');
+}
+
+function readCachedRsvp(cacheKey) {
+  if (!cacheKey || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.fullName ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedRsvp(cacheKey, data) {
+  if (!cacheKey || typeof window === 'undefined') return;
+  try {
+    if (!data) {
+      window.localStorage.removeItem(cacheKey);
+    } else {
+      window.localStorage.setItem(cacheKey, JSON.stringify(data));
+    }
+  } catch {
+    // ignore storage quota / private mode
+  }
 }
 
 export default function RSVP() {
-  const { t, language, bride, groom, isGroomSide, rsvpSideOptions, media } = useLanguage();
-  const { guestName, inviterName } = useInvitationParams();
+  const {
+    t,
+    language,
+    bride,
+    groom,
+    isGroomSide,
+    rsvpSideOptions,
+    rsvpLockConfig,
+    rsvpGuestCountConfig,
+    media,
+  } = useLanguage();
+  const { guestName, inviterName, inviteId } = useInvitationParams();
   const submission = useRef(null);
+  const wishTextareaRef = useRef(null);
 
-  // Per-side customizable options from Neon DB (Bride & Groom cards independently toggle/customize choices)
+  const activeSideKey = isGroomSide ? 'groom' : 'bride';
+  const cleanPersonalizedGuest = useMemo(() => String(guestName || '').trim(), [guestName]);
+  const isPersonalizedCard = Boolean(cleanPersonalizedGuest);
+
+  const isPreviewEmbed = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.self !== window.top &&
+      new URLSearchParams(window.location.search).get('preview') === '1'
+    );
+  }, []);
+
+  const linkedInviteId = isPreviewEmbed ? '' : inviteId;
+  let cacheKey = '';
+  if (linkedInviteId) {
+    cacheKey = `wedding_personalized_rsvp_v2:${activeSideKey}:${linkedInviteId}`;
+  } else if (!isPersonalizedCard && !isPreviewEmbed) {
+    cacheKey = `wedding_public_rsvp_v1:${activeSideKey}`;
+  }
+
+  // Per-side customizable options (Bride & Groom cards independently toggle/customize choices)
   const sideOptions = useMemo(() => {
     if (Array.isArray(rsvpSideOptions)) {
       return rsvpSideOptions;
@@ -59,11 +131,127 @@ export default function RSVP() {
     return sideOptions[0]?.id || candidate;
   }, [inviterName, isGroomSide, sideOptions]);
 
+  const resolveOptionIdFromSaved = useCallback(
+    (savedRsvp) => {
+      if (!savedRsvp) return defaultSideId;
+      if (savedRsvp.sideId && sideOptions.some((o) => o.id === savedRsvp.sideId)) {
+        return savedRsvp.sideId;
+      }
+      const savedSideLower = String(savedRsvp.side || '').trim().toLowerCase();
+      if (savedSideLower) {
+        const matched = sideOptions.find(
+          (o) => String(o.label || '').trim().toLowerCase() === savedSideLower
+        );
+        if (matched) return matched.id;
+      }
+      return defaultSideId;
+    },
+    [sideOptions, defaultSideId]
+  );
+
   const [formData, setFormData] = useState({
-    fullName: guestName || '',
+    fullName: cleanPersonalizedGuest || '',
     sideId: defaultSideId,
+    guestCount: '',
     message: '',
   });
+
+  const [errors, setErrors] = useState({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const [isEditingWish, setIsEditingWish] = useState(false);
+  const [submitSuccess, setSubmitSuccess] = useState(() =>
+    Boolean(readCachedRsvp(cacheKey))
+  );
+  const [confirmedGuest, setConfirmedGuest] = useState(() => readCachedRsvp(cacheKey));
+  const [serverError, setServerError] = useState('');
+  const [serverForcedLocked, setServerForcedLocked] = useState(false);
+
+  // Reset serverForcedLocked whenever CMS lock settings change (e.g. Admin unlocks or extends deadline)
+  useEffect(() => {
+    setServerForcedLocked(false);
+  }, [rsvpLockConfig?.isLocked, rsvpLockConfig?.lockMode, rsvpLockConfig?.lockAt]);
+
+  const isSideLocked = Boolean(rsvpLockConfig?.isLocked || serverForcedLocked);
+
+  // Restore & sync saved wish for BOTH personalized invitations (cross-device) and public pages (localStorage per side)
+  useEffect(() => {
+    let cancelled = false;
+    const cached = readCachedRsvp(cacheKey);
+
+    if (cached) {
+      setConfirmedGuest(cached);
+      setIsEditingWish(false);
+      setSubmitSuccess(true);
+    } else if (!linkedInviteId) {
+      setConfirmedGuest(null);
+      setIsEditingWish(false);
+      setSubmitSuccess(false);
+      return undefined;
+    }
+
+    const queryPayload = linkedInviteId
+      ? { side: activeSideKey, inviteId: linkedInviteId }
+      : {
+          side: activeSideKey,
+          rsvpId: cached?.id || '',
+          fullName: cached?.fullName || '',
+          sideId: cached?.sideId || '',
+          sideLabel: cached?.side || '',
+        };
+
+    rsvpService
+      .getMyPersonalizedRsvp(queryPayload)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.rsvp) {
+          setConfirmedGuest(res.rsvp);
+          writeCachedRsvp(cacheKey, res.rsvp);
+          setIsEditingWish((editing) => {
+            if (!editing) setSubmitSuccess(true);
+            return editing;
+          });
+        } else if (res?.success === true) {
+          writeCachedRsvp(cacheKey, null);
+          setConfirmedGuest(null);
+          setIsEditingWish(false);
+          setSubmitSuccess(false);
+        }
+      })
+      .catch(() => {
+        // Keep optimistic localStorage cache if offline
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheKey, activeSideKey, linkedInviteId]);
+
+  // Fetch side-filtered public wishes when this side's RSVP is locked
+  const [wishesResponse, setWishesResponse] = useState(null);
+  const wishesKey = `${activeSideKey}:${language}`;
+  const loadingWishes = isSideLocked && wishesResponse?.key !== wishesKey;
+
+  useEffect(() => {
+    if (!isSideLocked) return undefined;
+
+    let cancelled = false;
+
+    rsvpService
+      .getPublicSideWishes({ side: activeSideKey, language })
+      .then((res) => {
+        if (cancelled) return;
+        const wishes = Array.isArray(res.wishes) ? shuffleWishes(res.wishes) : [];
+        setWishesResponse({ key: wishesKey, wishes });
+      })
+      .catch(() => {
+        if (!cancelled) setWishesResponse({ key: wishesKey, wishes: [] });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isSideLocked, activeSideKey, language, wishesKey]);
 
   useEffect(() => {
     setFormData((prev) => {
@@ -75,28 +263,74 @@ export default function RSVP() {
   }, [sideOptions, defaultSideId]);
 
   useEffect(() => {
-    setFormData((prev) => ({ ...prev, sideId: defaultSideId }));
-  }, [defaultSideId]);
+    if (!isEditingWish) {
+      setFormData((prev) => ({ ...prev, sideId: defaultSideId }));
+    }
+  }, [defaultSideId, isEditingWish]);
 
   useEffect(() => {
-    if (guestName && !formData.fullName) {
-      setFormData((prev) => ({ ...prev, fullName: guestName }));
+    if (isPersonalizedCard) {
+      setFormData((prev) =>
+        prev.fullName === cleanPersonalizedGuest
+          ? prev
+          : { ...prev, fullName: cleanPersonalizedGuest }
+      );
     }
-  }, [guestName]);
-
-  const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitSuccess, setSubmitSuccess] = useState(false);
-  const [confirmedGuest, setConfirmedGuest] = useState(null);
-  const [serverError, setServerError] = useState('');
+  }, [isPersonalizedCard, cleanPersonalizedGuest]);
 
   const fallbackSideLabel = isGroomSide ? t.rsvp.sideGroom : t.rsvp.sideBride;
   const selectedOption = useMemo(() => {
     return (
       sideOptions.find((opt) => opt.id === formData.sideId) ||
-      sideOptions[0] || { id: isGroomSide ? 'groom' : 'bride', label: fallbackSideLabel }
+      sideOptions[0] || { id: activeSideKey, label: fallbackSideLabel }
     );
-  }, [sideOptions, formData.sideId, isGroomSide, fallbackSideLabel]);
+  }, [sideOptions, formData.sideId, activeSideKey, fallbackSideLabel]);
+
+  const guestInfoHeading =
+    t.rsvp.guestInfoHeading ||
+    (language === 'en'
+      ? 'GUEST INFORMATION'
+      : language === 'zh'
+        ? '宾客信息'
+        : 'THÔNG TIN KHÁCH MỜI');
+
+  const isDefaultWishLabel =
+    t.rsvp.messageLabel === 'Gửi lời chúc mừng đến cặp đôi' ||
+    t.rsvp.messageLabel === 'Wedding Wish / Message for the Couple' ||
+    t.rsvp.messageLabel === '送给新人的祝福寄语';
+
+  const desktopWishHeading = isDefaultWishLabel
+    ? t.rsvp.wishColumnHeading || t.rsvp.messageLabel
+    : t.rsvp.messageLabel || t.rsvp.wishColumnHeading;
+
+  const showGuestCountField = rsvpGuestCountConfig?.enabled !== false;
+  const maxGuestCount = Math.min(10, Math.max(1, Number(rsvpGuestCountConfig?.max) || 4));
+  const guestCountOptions = useMemo(
+    () => Array.from({ length: maxGuestCount }, (_, idx) => idx + 1),
+    [maxGuestCount]
+  );
+
+  const parsedGuestCount = Number(formData.guestCount);
+  const isGuestCountValid = !showGuestCountField
+    ? true
+    : formData.guestCount !== '' &&
+      Number.isInteger(parsedGuestCount) &&
+      parsedGuestCount >= 1 &&
+      parsedGuestCount <= maxGuestCount;
+
+  const formatGuestCountLabel = (count) => {
+    const n = Number(count) || 1;
+    if (maxGuestCount >= 4 && n >= maxGuestCount) {
+      if (language === 'en') return `${n}+ guests`;
+      if (language === 'zh') return `${n} 位及以上`;
+      return `${n} người trở lên`;
+    }
+    const unit =
+      n === 1
+        ? t.rsvp.guestCountUnitSingular || t.rsvp.guestCountUnit || 'người'
+        : t.rsvp.guestCountUnit || 'người';
+    return `${n} ${unit}`;
+  };
 
   const validate = () => {
     const newErrors = {};
@@ -109,12 +343,18 @@ export default function RSVP() {
       newErrors.fullName = t.rsvp.validationNameLong;
     }
 
+    if (!isGuestCountValid) {
+      newErrors.guestCount =
+        t.rsvp.validationGuestCountRequired || 'Vui lòng chọn số người tham dự';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleChange = (e) => {
     const { name, value } = e.target;
+    if (name === 'fullName' && isPersonalizedCard) return;
     setFormData((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: '' }));
@@ -128,6 +368,74 @@ export default function RSVP() {
     setFormData((prev) => ({ ...prev, sideId }));
   };
 
+  const handleStartEditWish = () => {
+    if (isSideLocked || !confirmedGuest) return;
+    setFormData({
+      fullName: isPersonalizedCard ? cleanPersonalizedGuest : (confirmedGuest.fullName || ''),
+      sideId: resolveOptionIdFromSaved(confirmedGuest),
+      guestCount: confirmedGuest.guestCount ? String(confirmedGuest.guestCount) : '',
+      message: confirmedGuest.message || '',
+    });
+    setErrors({});
+    setServerError('');
+    setIsEditingWish(true);
+    setSubmitSuccess(false);
+    window.setTimeout(() => {
+      wishTextareaRef.current?.focus();
+    }, 120);
+  };
+
+  const handleCancelEditWish = () => {
+    if (!confirmedGuest) return;
+    setErrors({});
+    setServerError('');
+    setIsEditingWish(false);
+    setSubmitSuccess(true);
+  };
+
+  const handleUndoWish = async () => {
+    if (isSideLocked || isUndoing || !confirmedGuest) return;
+    setIsUndoing(true);
+    setServerError('');
+    try {
+      await rsvpService.undoMyPersonalizedRsvp({
+        side: activeSideKey,
+        inviteId: linkedInviteId,
+        rsvpId: confirmedGuest?.id || '',
+        fullName: confirmedGuest?.fullName || '',
+        sideId: confirmedGuest?.sideId || '',
+        sideLabel: confirmedGuest?.side || '',
+      });
+      writeCachedRsvp(cacheKey, null);
+      submission.current = null;
+      setConfirmedGuest(null);
+      setIsEditingWish(false);
+      setSubmitSuccess(false);
+      setFormData({
+        fullName: isPersonalizedCard ? cleanPersonalizedGuest : '',
+        sideId: defaultSideId,
+        guestCount: '',
+        message: '',
+      });
+      window.setTimeout(() => {
+        wishTextareaRef.current?.focus();
+      }, 150);
+    } catch (err) {
+      console.error('RSVP undo error:', err);
+      if (err?.code === 'RSVP_LOCKED') {
+        setServerForcedLocked(true);
+      } else if (err?.code === 'TIMEOUT') {
+        setServerError(t.rsvp.timeoutError || t.rsvp.serverErrorFallback);
+      } else if (err?.code === 'NETWORK') {
+        setServerError(t.rsvp.networkError || t.rsvp.serverErrorFallback);
+      } else {
+        setServerError(t.rsvp.serverErrorFallback);
+      }
+    } finally {
+      setIsUndoing(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!validate()) return;
@@ -138,35 +446,58 @@ export default function RSVP() {
     try {
       const sideLabel = selectedOption.label;
       const sideId = selectedOption.id || '';
-      const invitationType = isGroomSide ? 'groom' : 'bride';
       const details = {
-        fullName: formData.fullName.trim(),
+        fullName: isPersonalizedCard ? cleanPersonalizedGuest : formData.fullName.trim(),
         side: sideLabel,
         sideId,
-        invitationType,
+        guestCount: showGuestCountField ? parsedGuestCount : 1,
+        invitationType: activeSideKey,
         language,
         message: formData.message.trim(),
         attendance: true,
+        ...(linkedInviteId ? { inviteId: linkedInviteId } : {}),
       };
-      const formSnapshot = JSON.stringify(details);
-      if (submission.current?.formSnapshot !== formSnapshot) {
-        submission.current = { formSnapshot, id: createSubmissionId() };
-      }
-      const minLoadingDelay = new Promise((resolve) => {
-        window.setTimeout(resolve, 900);
-      });
-      const [response] = await Promise.all([
-        rsvpService.submitRSVP({ ...details, submissionId: submission.current.id }),
-        minLoadingDelay,
-      ]);
 
-      setConfirmedGuest(response.guest || { ...details, ...response.confirmation });
+      const minLoadingDelay = new Promise((resolve) => {
+        window.setTimeout(resolve, 750);
+      });
+
+      let response;
+      if (isEditingWish && confirmedGuest) {
+        [response] = await Promise.all([
+          rsvpService.updateMyPersonalizedRsvp({
+            ...details,
+            id: confirmedGuest.id || '',
+            originalFullName: confirmedGuest.fullName || '',
+            originalSide: confirmedGuest.side || '',
+            originalSideId: confirmedGuest.sideId || '',
+          }),
+          minLoadingDelay,
+        ]);
+      } else {
+        const formSnapshot = JSON.stringify(details);
+        if (submission.current?.formSnapshot !== formSnapshot) {
+          submission.current = { formSnapshot, id: createSubmissionId() };
+        }
+        [response] = await Promise.all([
+          rsvpService.submitRSVP({ ...details, submissionId: submission.current.id }),
+          minLoadingDelay,
+        ]);
+      }
+
+      const savedRecord = response.guest || { ...details, ...response.confirmation };
+      setConfirmedGuest(savedRecord);
+      writeCachedRsvp(cacheKey, savedRecord);
       submission.current = null;
+      setIsEditingWish(false);
       setSubmitSuccess(true);
       triggerCelebrationFireworks();
     } catch (err) {
       console.error('RSVP submission error:', err);
-      if (err?.code === 'VALIDATION_NAME') {
+      if (err?.code === 'RSVP_LOCKED') {
+        setServerForcedLocked(true);
+        setServerError(t.rsvp.lockedError || t.rsvp.serverErrorFallback);
+      } else if (err?.code === 'VALIDATION_NAME') {
         setServerError(t.rsvp.validationNameShort || t.rsvp.serverErrorFallback);
       } else if (err?.code === 'TIMEOUT') {
         setServerError(t.rsvp.timeoutError || t.rsvp.serverErrorFallback);
@@ -180,8 +511,57 @@ export default function RSVP() {
     }
   };
 
+  // Sample preview wishes ONLY inside Admin Studio iframe when 0 real wishes exist yet
+  const displayedWishes = useMemo(() => {
+    if (wishesResponse?.key !== wishesKey) return [];
+    if (wishesResponse.wishes.length > 0) return wishesResponse.wishes;
+    if (!isPreviewEmbed) return [];
+    return [
+      {
+        id: 'preview-1',
+        message:
+          language === 'en'
+            ? 'Wishing both of you a lifetime filled with love, laughter, and endless happiness together!'
+            : language === 'zh'
+              ? '衷心祝愿你们新婚快乐，百年好合，携手共度温暖幸福的每一天！'
+              : 'Chúc hai bạn trăm năm tình viên mãn, bạc đầu nghĩa phu thê, mãi luôn yêu thương và hạnh phúc bên nhau!',
+      },
+      {
+        id: 'preview-2',
+        message:
+          language === 'en'
+            ? 'So happy to witness your beautiful journey. May your new home always shine with peace and joy!'
+            : language === 'zh'
+              ? '很高兴见证你们的美好爱情，愿你们的小家永远充满欢笑与温馨！'
+              : 'Mừng ngày chung đôi của hai bạn! Chúc tổ ấm nhỏ luôn ngập tràn tiếng cười, bình an và yêu thương trọn vẹn.',
+      },
+      {
+        id: 'preview-3',
+        message:
+          language === 'en'
+            ? 'Congratulations to the lovely couple! Wishing you sweet memories and harmony in every chapter ahead.'
+            : language === 'zh'
+              ? '祝贺一对璧人喜结良缘，愿未来岁月温柔顺遂、琴瑟和鸣！'
+              : 'Chúc mừng hạnh phúc cô dâu chú rể! Mong hành trình mới của hai vợ chồng luôn thuận hòa và rực rỡ.',
+      },
+    ];
+  }, [wishesResponse, wishesKey, isPreviewEmbed, language]);
+
+  const firstCoupleShort = isGroomSide ? groom.shortName : bride.shortName;
+  const secondCoupleShort = isGroomSide ? bride.shortName : groom.shortName;
+  const submitButtonText = isEditingWish
+    ? t.rsvp.updateWishBtn || t.rsvp.submitBtn
+    : t.rsvp.submitBtn;
+  const submittingButtonText = isEditingWish
+    ? t.rsvp.updatingWish || t.rsvp.confirming
+    : t.rsvp.confirming;
+
   return (
-    <section className={styles.rsvpSection} id="rsvp" aria-label={t.rsvp.formTitle}>
+    <section
+      className={`${styles.rsvpSection} ${isSideLocked ? styles.rsvpSectionLocked : ''}`}
+      id="rsvp"
+      aria-label={isSideLocked ? rsvpLockConfig?.thankYouTitle : t.rsvp.formTitle}
+    >
       {/* Iridescent dusty-mauve stationery tabletop backdrop */}
       <img
         src={media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp'}
@@ -192,33 +572,19 @@ export default function RSVP() {
       />
       <div className={styles.tableVeil} aria-hidden="true" />
 
-      <div className={styles.rsvpContainer}>
-        {/* Poetic Quote Above the Physical Card */}
-        <motion.div
-          className={styles.revealIntro}
-          initial={{ opacity: 0, y: 12 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.05 }}
-          transition={{ duration: 0.45 }}
-        >
-          <p className={styles.revealSubtext}>{t.rsvp.quote}</p>
-        </motion.div>
-
-        {/* Physical Stacked Cotton-Paper Stationery RSVP Card */}
-        <motion.div
-          className={styles.cardStack}
-          initial={{ opacity: 0, y: 16 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, amount: 0.05 }}
-          transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {/* Tilted backing stationery sheet underneath for authentic tactile card-stack depth */}
-          <div className={styles.underCardBack} aria-hidden="true" />
-          <div className={styles.underCardMid} aria-hidden="true" />
-
-          {/* Main Thick Cotton-Paper Reply Card */}
-          <div className={styles.stationeryCard}>
-            {/* Real metallic mauve-pewter HH Wax Seal stamped at the top crest */}
+      {isSideLocked ? (
+        /* ═══════════════════════════════════════════════════════════════════
+           POST-LOCK UI: THANK-YOU LETTER AND GUEST WISHES
+           ═══════════════════════════════════════════════════════════════════ */
+        <div className={styles.lockedExperienceWrap}>
+          {/* Upper Section: Thank You Heading & Gratitude Message from BOTH Bride & Groom */}
+          <motion.div
+            className={styles.lockedThankYouCard}
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.1 }}
+            transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+          >
             <div className={styles.crestSealWrap} aria-hidden="true">
               <img
                 src={media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp'}
@@ -228,196 +594,373 @@ export default function RSVP() {
               />
             </div>
 
-            {/* Embossed Letterpress Inner Frame with 4 Delicate Corner Filigrees */}
-            <div className={styles.letterpressFrame}>
-              <span className={`${styles.cornerOrnament} ${styles.cTL}`} aria-hidden="true" />
-              <span className={`${styles.cornerOrnament} ${styles.cTR}`} aria-hidden="true" />
-              <span className={`${styles.cornerOrnament} ${styles.cBL}`} aria-hidden="true" />
-              <span className={`${styles.cornerOrnament} ${styles.cBR}`} aria-hidden="true" />
+            <span className={`${styles.gratitudeFlowers} ${styles.gratitudeFlowersTop}`} aria-hidden="true" />
+            <span className={`${styles.gratitudeFlowers} ${styles.gratitudeFlowersBottom}`} aria-hidden="true" />
 
-              <AnimatePresence mode="wait">
-                {!submitSuccess ? (
-                  <motion.form
-                    key="rsvp-form"
-                    onSubmit={handleSubmit}
-                    noValidate
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                  >
-                    <header className={styles.cardHeader}>
-                      <h3 className={styles.formTitle}>{t.rsvp.formTitle}</h3>
+            <div className={styles.lockedThankYouInner}>
+              <h3 className={styles.lockedThankYouHeading}>{rsvpLockConfig?.thankYouTitle}</h3>
+
+              <div className={styles.headerRule} aria-hidden="true">
+                <span />
+                <i>♡</i>
+                <span />
+              </div>
+
+              <p className={styles.lockedThankYouMessage}>{rsvpLockConfig?.thankYouMessage}</p>
+
+              <p className={styles.lockedCoupleSignature}>
+                <span>{firstCoupleShort}</span>
+                <i aria-hidden="true">&amp;</i>
+                <span>{secondCoupleShort}</span>
+              </p>
+            </div>
+          </motion.div>
+
+          {displayedWishes.length > 0 ? (
+            <WeddingWishes key={wishesKey} wishes={displayedWishes} language={language} />
+          ) : !loadingWishes ? (
+            <p className={styles.lockedEmptyNote}>{t.rsvp.lockedEmptyWishes}</p>
+          ) : null}
+        </div>
+      ) : (
+        /* ═══════════════════════════════════════════════════════════════════
+           OPEN RSVP FORM & PERSONALIZED WISH PERSISTENCE / EDIT / UNDO
+           ═══════════════════════════════════════════════════════════════════ */
+        <div className={styles.rsvpContainer}>
+          {/* Poetic Quote Above the Physical Card */}
+          <motion.div
+            className={styles.revealIntro}
+            initial={{ opacity: 0, y: 12 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.05 }}
+            transition={{ duration: 0.45 }}
+          >
+            <p className={styles.revealSubtext}>{t.rsvp.quote}</p>
+          </motion.div>
+
+          {/* Physical Stacked Cotton-Paper Stationery RSVP Card */}
+          <motion.div
+            className={styles.cardStack}
+            initial={{ opacity: 0, y: 16 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.05 }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+          >
+            <div className={styles.underCardBack} aria-hidden="true" />
+            <div className={styles.underCardMid} aria-hidden="true" />
+
+            <div className={styles.stationeryCard}>
+              <div className={styles.crestSealWrap} aria-hidden="true">
+                <img
+                  src={media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp'}
+                  alt=""
+                  className={styles.crestSealImg}
+                  draggable={false}
+                />
+              </div>
+
+              <div className={styles.letterpressFrame}>
+                <span className={`${styles.cornerOrnament} ${styles.cTL}`} aria-hidden="true" />
+                <span className={`${styles.cornerOrnament} ${styles.cTR}`} aria-hidden="true" />
+                <span className={`${styles.cornerOrnament} ${styles.cBL}`} aria-hidden="true" />
+                <span className={`${styles.cornerOrnament} ${styles.cBR}`} aria-hidden="true" />
+
+                <AnimatePresence mode="wait">
+                  {!submitSuccess ? (
+                    <motion.form
+                      key="rsvp-form"
+                      onSubmit={handleSubmit}
+                      noValidate
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                    >
+                      <header className={styles.cardHeader}>
+                        <h3 className={styles.formTitle}>{t.rsvp.formTitle}</h3>
+                        <div className={styles.headerRule} aria-hidden="true">
+                          <span />
+                          <i>✦</i>
+                          <span />
+                        </div>
+                        <p className={styles.formSubtitle}>{t.rsvp.formSubtitle}</p>
+                      </header>
+
+                      {serverError && <div className={styles.serverErrorBox}>{serverError}</div>}
+
+                      {/* Two-column horizontal split on Desktop; vertical stacked flow on Mobile/Tablet */}
+                      <div className={styles.formColumns}>
+                        <div className={styles.leftColumn}>
+                          <h4 className={styles.desktopColHeading}>{guestInfoHeading}</h4>
+
+                          {/* 1. Full Name */}
+                          <div className={styles.fieldRow}>
+                            <label htmlFor="fullName" className={styles.fieldLabel}>
+                              {t.rsvp.nameLabel}
+                            </label>
+                            <input
+                              type="text"
+                              id="fullName"
+                              name="fullName"
+                              value={isPersonalizedCard ? cleanPersonalizedGuest : formData.fullName}
+                              onChange={handleChange}
+                              placeholder={t.rsvp.namePlaceholder}
+                              className={`${styles.paperInput} ${
+                                isPersonalizedCard ? styles.paperInputLocked : ''
+                              } ${errors.fullName ? styles.inputError : ''}`}
+                              readOnly={isPersonalizedCard}
+                              aria-readonly={isPersonalizedCard || undefined}
+                              tabIndex={isPersonalizedCard ? -1 : undefined}
+                              disabled={isSubmitting}
+                              autoComplete="name"
+                              required
+                            />
+                            {errors.fullName && (
+                              <span className={styles.errorText}>{errors.fullName}</span>
+                            )}
+                          </div>
+
+                          {/* 2. Guest Side — Printed RSVP Checkbox Chips */}
+                          {sideOptions.length > 0 && (
+                            <div className={styles.fieldRow}>
+                              <span className={styles.fieldLabel}>{t.rsvp.sideLabel}</span>
+                              <div
+                                className={styles.sideChoices}
+                                role="radiogroup"
+                                aria-label={t.rsvp.sideLabel}
+                              >
+                                {sideOptions.map((option) => {
+                                  const isSelected = selectedOption?.id === option.id;
+                                  return (
+                                    <button
+                                      key={option.id}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={isSelected}
+                                      className={`${styles.sideChoiceBtn} ${
+                                        isSelected ? styles.sideChoiceActive : ''
+                                      }`}
+                                      onClick={() => handleSelectSide(option.id)}
+                                      disabled={isSubmitting}
+                                    >
+                                      <span className={styles.checkboxBox} aria-hidden="true">
+                                        {isSelected && <Check size={11} strokeWidth={2.5} />}
+                                      </span>
+                                      <span className={styles.sideChoiceText}>{option.label}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className={styles.columnDivider} aria-hidden="true" />
+
+                        <div className={styles.rightColumn}>
+                          {/* 3. Number of Guests (Customizable dropdown above Wedding Wish) */}
+                          {showGuestCountField && (
+                            <div className={styles.fieldRow}>
+                              <label htmlFor="guestCount" className={styles.fieldLabel}>
+                                {rsvpGuestCountConfig?.label || t.rsvp.guestCountLabel || 'Số người tham dự *'}
+                              </label>
+                              <select
+                                id="guestCount"
+                                name="guestCount"
+                                value={formData.guestCount}
+                                onChange={handleChange}
+                                className={`${styles.paperSelect} ${
+                                  !formData.guestCount ? styles.paperSelectPlaceholder : ''
+                                } ${errors.guestCount ? styles.inputError : ''}`}
+                                disabled={isSubmitting}
+                                required
+                              >
+                                <option value="">
+                                  {rsvpGuestCountConfig?.placeholder ||
+                                    t.rsvp.guestCountPlaceholder ||
+                                    '-- Chọn số người tham dự --'}
+                                </option>
+                                {guestCountOptions.map((num) => (
+                                  <option key={num} value={String(num)}>
+                                    {formatGuestCountLabel(num)}
+                                  </option>
+                                ))}
+                              </select>
+                              {errors.guestCount && (
+                                <span className={styles.errorText}>{errors.guestCount}</span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 4. Wedding Wish — Ruled Fine Cotton Letter Paper */}
+                          <div className={`${styles.fieldRow} ${styles.wishFieldRow}`}>
+                            <label htmlFor="message" className={styles.desktopWishHeading}>
+                              {desktopWishHeading}
+                            </label>
+                            <label
+                              htmlFor="message"
+                              className={`${styles.fieldLabel} ${styles.mobileWishLabel}`}
+                            >
+                              {t.rsvp.messageLabel}
+                            </label>
+                            <textarea
+                              ref={wishTextareaRef}
+                              id="message"
+                              name="message"
+                              value={formData.message}
+                              onChange={handleChange}
+                              placeholder={t.rsvp.messagePlaceholder}
+                              className={styles.ruledTextarea}
+                              rows={3}
+                              disabled={isSubmitting}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Signature Couture Double-Border Rectangular Letterpress CTA Button */}
+                      <motion.div
+                        className={styles.submitWrap}
+                        initial={{ opacity: 0, y: 10 }}
+                        whileInView={{ opacity: 1, y: 0 }}
+                        viewport={{ once: true, amount: 0.2 }}
+                        transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+                      >
+                        <button
+                          type="submit"
+                          id="rsvp-submit-btn"
+                          className={`${styles.doubleBorderSubmit} ${
+                            isSubmitting ? styles.isSubmitting : ''
+                          } ${!isGuestCountValid ? styles.submitDisabled : ''}`}
+                          disabled={isSubmitting || !isGuestCountValid}
+                          aria-busy={isSubmitting}
+                          aria-label={isSubmitting ? submittingButtonText : submitButtonText}
+                        >
+                          <span className={styles.doubleBorderSubmitInner}>
+                            {isSubmitting ? (
+                              <>
+                                <span className={styles.spinner} aria-hidden="true" />
+                                <span className={styles.loadingLabel}>
+                                  {String(submittingButtonText || '').replace(/\.+$/, '')}
+                                  <span className={styles.loadingDots} aria-hidden="true">
+                                    <i>.</i>
+                                    <i>.</i>
+                                    <i>.</i>
+                                  </span>
+                                </span>
+                              </>
+                            ) : (
+                              <span>{submitButtonText}</span>
+                            )}
+                          </span>
+                        </button>
+                      </motion.div>
+
+                      {isEditingWish && confirmedGuest && (
+                        <div className={styles.cancelEditRow}>
+                          <button
+                            type="button"
+                            className={styles.resetLinkBtn}
+                            onClick={handleCancelEditWish}
+                            disabled={isSubmitting}
+                          >
+                            {t.rsvp.cancelEditBtn}
+                          </button>
+                        </div>
+                      )}
+
+                      <footer className={styles.cardBottomMark} aria-hidden="true">
+                        <span>
+                          {firstCoupleShort} &amp; {secondCoupleShort} ·{' '}
+                          {t.hero?.date || (isGroomSide ? '24.01.2027' : '17.01.2027')}
+                        </span>
+                      </footer>
+                    </motion.form>
+                  ) : (
+                    /* Wax-Sealed Keepsake Confirmation Card */
+                    <motion.div
+                      key="rsvp-success"
+                      className={styles.successCard}
+                      initial={{ opacity: 0, scale: 0.96 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.55 }}
+                    >
+                      <span className={styles.successHeading}>{t.rsvp.successHeading}</span>
+                      <h3 className={styles.successGuestName}>
+                        <span className={styles.thankYouLine}>{t.rsvp.thankYou}</span>
+                        {confirmedGuest?.fullName && (
+                          <span className={styles.guestNameLine}>{confirmedGuest.fullName}</span>
+                        )}
+                      </h3>
                       <div className={styles.headerRule} aria-hidden="true">
                         <span />
-                        <i>✦</i>
+                        <i>♡</i>
                         <span />
                       </div>
-                      <p className={styles.formSubtitle}>{t.rsvp.formSubtitle}</p>
-                    </header>
+                      <p className={styles.successMessage}>{t.rsvp.successMsg}</p>
 
-                    {serverError && (
-                      <div className={styles.serverErrorBox}>
-                        {serverError}
-                      </div>
-                    )}
+                      {serverError && <div className={styles.serverErrorBox}>{serverError}</div>}
 
-                    {/* 1. Full Name — Printed Letterpress Fill-In Line */}
-                    <div className={styles.fieldRow}>
-                      <label htmlFor="fullName" className={styles.fieldLabel}>
-                        {t.rsvp.nameLabel}
-                      </label>
-                      <input
-                        type="text"
-                        id="fullName"
-                        name="fullName"
-                        value={formData.fullName}
-                        onChange={handleChange}
-                        placeholder={t.rsvp.namePlaceholder}
-                        className={`${styles.paperInput} ${errors.fullName ? styles.inputError : ''}`}
-                        disabled={isSubmitting}
-                        autoComplete="name"
-                        required
-                      />
-                      {errors.fullName && <span className={styles.errorText}>{errors.fullName}</span>}
-                    </div>
-
-                    {/* 2. Guest Side — Printed RSVP Checkbox Chips (Customizable per Bride / Groom card) */}
-                    {sideOptions.length > 0 && (
-                      <div className={styles.fieldRow}>
-                        <span className={styles.fieldLabel}>{t.rsvp.sideLabel}</span>
-                        <div className={styles.sideChoices} role="radiogroup" aria-label={t.rsvp.sideLabel}>
-                          {sideOptions.map((option) => {
-                            const isSelected = selectedOption?.id === option.id;
-                            return (
-                              <button
-                                key={option.id}
-                                type="button"
-                                role="radio"
-                                aria-checked={isSelected}
-                                className={`${styles.sideChoiceBtn} ${isSelected ? styles.sideChoiceActive : ''}`}
-                                onClick={() => handleSelectSide(option.id)}
-                                disabled={isSubmitting}
-                              >
-                                <span className={styles.checkboxBox} aria-hidden="true">
-                                  {isSelected && <Check size={11} strokeWidth={2.5} />}
-                                </span>
-                                <span className={styles.sideChoiceText}>{option.label}</span>
-                              </button>
-                            );
-                          })}
+                      <div className={styles.guestSummary}>
+                        <div>
+                          <strong>{t.rsvp.guestLabel}</strong> {confirmedGuest?.fullName}
+                        </div>
+                        <div>
+                          <strong>{t.rsvp.sideSummary}</strong>{' '}
+                          {confirmedGuest?.side || selectedOption.label}
+                        </div>
+                        <div>
+                          <strong>{t.rsvp.guestCountSummary || 'Số người tham dự:'}</strong>{' '}
+                          {formatGuestCountLabel(confirmedGuest?.guestCount || 1)}
+                        </div>
+                        {confirmedGuest?.message && (
+                          <div className={styles.summaryMessageRow}>
+                            <strong>{t.rsvp.messageSummary}</strong> “{confirmedGuest.message}”
+                          </div>
+                        )}
+                        <div>
+                          <strong>{t.rsvp.statusLabel}</strong> {t.rsvp.statusConfirmed}
                         </div>
                       </div>
-                    )}
 
-                    {/* 4. Wedding Wish — Ruled Fine Cotton Letter Paper */}
-                    <div className={styles.fieldRow}>
-                      <label htmlFor="message" className={styles.fieldLabel}>
-                        {t.rsvp.messageLabel}
-                      </label>
-                      <textarea
-                        id="message"
-                        name="message"
-                        value={formData.message}
-                        onChange={handleChange}
-                        placeholder={t.rsvp.messagePlaceholder}
-                        className={styles.ruledTextarea}
-                        rows={3}
-                        disabled={isSubmitting}
-                      />
-                    </div>
-
-                    {/* Signature Couture Double-Border Rectangular Letterpress CTA Button (with Lazy-Reveal & Shimmer Loading) */}
-                    <motion.div
-                      className={styles.submitWrap}
-                      initial={{ opacity: 0, y: 10 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.2 }}
-                      transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
-                    >
-                      <button
-                        type="submit"
-                        id="rsvp-submit-btn"
-                        className={`${styles.doubleBorderSubmit} ${isSubmitting ? styles.isSubmitting : ''}`}
-                        disabled={isSubmitting}
-                        aria-busy={isSubmitting}
-                        aria-label={isSubmitting ? t.rsvp.confirming : t.rsvp.submitBtn}
-                      >
-                        <span className={styles.doubleBorderSubmitInner}>
-                          {isSubmitting ? (
-                            <>
-                              <span className={styles.spinner} aria-hidden="true" />
-                              <span className={styles.loadingLabel}>
-                                {String(t.rsvp.confirming || '').replace(/\.+$/, '')}
-                                <span className={styles.loadingDots} aria-hidden="true">
-                                  <i>.</i>
-                                  <i>.</i>
-                                  <i>.</i>
-                                </span>
-                              </span>
-                            </>
-                          ) : (
-                            <span>{t.rsvp.submitBtn}</span>
-                          )}
-                        </span>
-                      </button>
+                      {/* Guest Actions (Personalized & Public): Edit Wish & Undo to Write New Wish */}
+                      {!isSideLocked && confirmedGuest && (
+                        <div className={styles.personalizedActionsWrap}>
+                          <p className={styles.personalizedSavedNote}>
+                            {isPersonalizedCard
+                              ? t.rsvp.savedPersonalizedHint
+                              : t.rsvp.savedPublicHint || t.rsvp.savedPersonalizedHint}
+                          </p>
+                          <div className={styles.personalizedActionBtns}>
+                            <button
+                              type="button"
+                              className={styles.personalizedEditBtn}
+                              onClick={handleStartEditWish}
+                              disabled={isUndoing}
+                            >
+                              <PenLine size={14} />
+                              <span>{t.rsvp.editWishBtn}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={styles.personalizedUndoBtn}
+                              onClick={handleUndoWish}
+                              disabled={isUndoing}
+                            >
+                              <RotateCcw size={14} />
+                              <span>{isUndoing ? t.rsvp.undoingWish : t.rsvp.undoWishBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </motion.div>
-
-                    <footer className={styles.cardBottomMark} aria-hidden="true">
-                      <span>
-                        {isGroomSide ? groom.shortName : bride.shortName} &amp;{' '}
-                        {isGroomSide ? bride.shortName : groom.shortName} ·{' '}
-                        {t.hero?.date || (isGroomSide ? '24.01.2027' : '17.01.2027')}
-                      </span>
-                    </footer>
-                  </motion.form>
-                ) : (
-                  /* Wax-Sealed Keepsake Confirmation Card */
-                  <motion.div
-                    key="rsvp-success"
-                    className={styles.successCard}
-                    initial={{ opacity: 0, scale: 0.96 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.55 }}
-                  >
-                    <span className={styles.successHeading}>{t.rsvp.successHeading}</span>
-                    <h3 className={styles.successGuestName}>
-                      <span className={styles.thankYouLine}>{t.rsvp.thankYou}</span>
-                      {confirmedGuest?.fullName && (
-                        <span className={styles.guestNameLine}>{confirmedGuest.fullName}</span>
-                      )}
-                    </h3>
-                    <div className={styles.headerRule} aria-hidden="true">
-                      <span />
-                      <i>♡</i>
-                      <span />
-                    </div>
-                    <p className={styles.successMessage}>{t.rsvp.successMsg}</p>
-
-                    <div className={styles.guestSummary}>
-                      <div>
-                        <strong>{t.rsvp.guestLabel}</strong> {confirmedGuest?.fullName}
-                      </div>
-                      <div>
-                        <strong>{t.rsvp.sideSummary}</strong>{' '}
-                        {confirmedGuest?.side || selectedOption.label}
-                      </div>
-                      {confirmedGuest?.message && (
-                        <div className={styles.summaryMessageRow}>
-                          <strong>{t.rsvp.messageSummary}</strong> “{confirmedGuest.message}”
-                        </div>
-                      )}
-                      <div>
-                        <strong>{t.rsvp.statusLabel}</strong> {t.rsvp.statusConfirmed}
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
-          </div>
-        </motion.div>
-      </div>
+          </motion.div>
+        </div>
+      )}
     </section>
   );
 }

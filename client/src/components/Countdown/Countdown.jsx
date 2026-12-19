@@ -133,6 +133,7 @@ export default function Countdown() {
         ref={sectionRef}
         className={styles.countdownSection}
         id="countdown"
+        tabIndex={-1}
         aria-label={t.countdown.heading || t.countdown.tag}
       >
         <div className={styles.innerContainer}>
