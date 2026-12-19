@@ -41,6 +41,16 @@ import {
   PenLine,
   Image as ImageIcon,
   Upload,
+  LockKeyhole,
+  Unlock,
+  LogOut,
+  ShieldCheck,
+  KeyRound,
+  EyeOff,
+  LayoutGrid,
+  Ban,
+  CheckCircle2,
+  Crown,
 } from 'lucide-react';
 import {
   chineseNames,
@@ -50,13 +60,20 @@ import {
 import weddingConfig from '../../config/weddingConfig';
 import {
   DEFAULT_MEDIA_SLOTS,
+  DEFAULT_SECTION_VISIBILITY,
   buildDefaultRsvpSideOptions,
+  evaluateSideRsvpLock,
+  formatVietnamLockDateTimeLocal,
+  parseVietnamLockTimestampMs,
+  resolveEffectivePlaylist,
+  resolveSectionVisibility,
   useCmsStore,
   saveCmsSettings,
   resetCmsSettings,
   getLegacyCmsSettings,
   recordCreatedInvitation,
-  deleteCreatedInvitation,
+  deleteSelectedInvitations,
+  updateCreatedInvitation,
   clearCreatedInvitations,
   deleteRsvpConfirmation,
   clearRsvpConfirmations,
@@ -66,9 +83,22 @@ import {
   syncCmsFromServer,
   syncInvitations,
   syncRsvpConfirmations,
+  formatAdminDateTime,
 } from '../../store/cmsStore';
 import { setSafeInvitationParams } from '../../utils/invitationCodec';
 import { renderWeddingQrCardDataUrl } from '../../utils/qrInvitationCard';
+import {
+  ADMIN_SESSION_KEY,
+  ADMIN_SESSION_UPDATED,
+  getCurrentAdminAccount,
+  listAdminAccounts,
+  createAdminAccount,
+  updateAdminAccount,
+  deleteAdminAccount,
+  verifyAdminPin,
+  logoutAdmin,
+} from '../../services/adminSession';
+import { downloadExcelFile, buildZipUint8Array } from '../../utils/excelExport';
 import styles from './Admin.module.css';
 
 const LANGUAGE_OPTIONS = [
@@ -127,7 +157,81 @@ const VALID_TAB_IDS = new Set([
   'guests-bride',
   'guests-groom',
   'rsvp',
+  'super-admin',
 ]);
+
+const SUPER_ADMIN_SECTION_OPTIONS = [
+  {
+    key: 'countdown',
+    title: 'Khung Đếm ngược (Countdown)',
+    desc: 'Đồng hồ đếm ngược ngày giờ cử hành hôn lễ và lời chào cá nhân hóa.',
+  },
+  {
+    key: 'invitation',
+    title: 'Thiệp mời chính thức & Gia đình',
+    desc: 'Thông tin Nhà Gái, Nhà Trai, thời gian, ngày âm lịch và lời kính mời.',
+  },
+  {
+    key: 'scratch',
+    title: 'Khung Cào nhẹ mở ảnh cưới',
+    desc: 'Khung ngọc trai tương tác cào mở ảnh cặp đôi trên thiệp.',
+  },
+  {
+    key: 'schedule',
+    title: 'Lịch trình buổi lễ (Wedding Schedule)',
+    desc: 'Rèm nhung chuyển động và các mốc giờ đón khách, nghi lễ, khai tiệc.',
+  },
+  {
+    key: 'venue',
+    title: 'Địa điểm & Bản đồ (Venue & Map)',
+    desc: 'Địa chỉ tổ chức, tranh khắc địa điểm và nút chỉ đường Google Maps.',
+  },
+  {
+    key: 'gallery',
+    title: 'Album ảnh cưới (Gallery)',
+    desc: 'Bộ sưu tập ảnh cưới phân loại theo chủ đề và khung phóng to ảnh.',
+  },
+  {
+    key: 'rsvp',
+    title: 'Xác nhận tham dự & Lời chúc (RSVP)',
+    desc: 'Biểu mẫu xác nhận tham dự, gửi lời chúc và trình chiếu lời chúc sau khi khóa.',
+  },
+  {
+    key: 'footer',
+    title: 'Chân trang & Lời cảm ơn (Footer)',
+    desc: 'Lời tri ân cuối thiệp, chữ ký nghệ thuật và nền rèm nhung chân trang.',
+  },
+];
+
+const MUSIC_CATEGORY_OPTIONS = [
+  { id: 'vietnam', label: '🇻🇳 Việt Nam', country: 'Việt Nam' },
+  { id: 'au-my', label: '🇺🇸 Âu - Mỹ', country: 'Âu - Mỹ' },
+  { id: 'trung-quoc', label: '🇨🇳 Hoa Ngữ', country: 'Trung Quốc' },
+  { id: 'han-quoc', label: '🇰🇷 Hàn Quốc', country: 'Hàn Quốc' },
+  { id: 'nhat-ban', label: '🇯🇵 Nhật Bản', country: 'Nhật Bản' },
+  { id: 'thai-lan', label: '🇹🇭 Thái Lan', country: 'Thái Lan' },
+  { id: 'an-do', label: '🇮🇳 Ấn Độ', country: 'Ấn Độ' },
+  { id: 'phap', label: '🇫🇷 Pháp', country: 'Pháp' },
+  { id: 'y', label: '🇮🇹 Ý', country: 'Ý' },
+  { id: 'latin', label: '💃 Latin', country: 'Latin' },
+  { id: 'hoa-tau', label: '🎻 Hòa Tấu / Phim', country: 'Hòa Tấu' },
+  { id: 'don-khach', label: '🎧 Mở Thiệp', country: 'Mở Thiệp' },
+  { id: 'classic', label: '✨ Kinh Điển', country: 'Kinh Điển' },
+];
+
+function extractProfileInitials(name = '', fallback = 'AD') {
+  const cleaned = String(name || '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/đ/gi, 'd')
+    .trim();
+  if (!cleaned) return fallback;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
 
 const SIDE_EDITOR_SECTIONS = [
   { id: 'hero', short: '1. Mở đầu', label: 'Bìa mở đầu & Nghi lễ' },
@@ -518,6 +622,308 @@ function downloadCsv(filename, headers, rows) {
   URL.revokeObjectURL(url);
 }
 
+function normalizeGuestName(value) {
+  return String(value ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function InvitationPageCheckbox({ checked, mixed, disabled, onChange }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = mixed;
+  }, [mixed]);
+
+  return (
+    <input
+      ref={ref}
+      className={styles.invSelectionCheckbox}
+      type="checkbox"
+      aria-label="Chọn tất cả thiệp trên trang này"
+      aria-checked={mixed ? 'mixed' : checked}
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  );
+}
+
+function initialInvitationDetails(action, settings) {
+  const { invitation, side } = action;
+  const lang = LANGUAGE_OPTIONS.find(({ code }) => code === invitation.lang)?.code || 'vi';
+  const inviter = invitation.inviter || '';
+  const localizedInviter = normalizeGuestName(localizeInviterName(inviter, lang, settings));
+  const inviterIndex = buildLocalizedInviterPresets(side, lang, settings).findIndex(
+    (preset) => normalizeGuestName(preset) === localizedInviter
+  );
+  return {
+    guestName: invitation.guestName || '',
+    lang,
+    inviterPreset: inviterIndex === -1 ? 'custom' : String(inviterIndex),
+    customInviter: inviterIndex === -1 ? inviter : '',
+    songId: invitation.songId || '',
+  };
+}
+
+function InvitationActionDialog({ action, onConfirm, onDismiss, playlist, settings }) {
+  const dialogRef = useRef(null);
+  const initialFocusRef = useRef(null);
+  const isEdit = action.type === 'edit';
+  const [initialDetails] = useState(() => isEdit ? initialInvitationDetails(action, settings) : null);
+  const [details, setDetails] = useState(initialDetails);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const presets = isEdit ? buildLocalizedInviterPresets(action.side, details.lang, settings) : [];
+  const previousInviter = action.invitation?.inviter || '';
+  const customInviter = details?.customInviter.trim().normalize('NFC') || '';
+  const sameInviter = isEdit && details.inviterPreset === initialDetails.inviterPreset && (
+    details.inviterPreset === 'custom'
+      ? customInviter === initialDetails.customInviter.trim().normalize('NFC')
+      : details.lang === initialDetails.lang
+  );
+  const inviter = sameInviter ? previousInviter : (presets[details?.inviterPreset] || customInviter);
+  const lang = LANGUAGE_OPTIONS.find(({ code }) => code === details?.lang);
+  const previousSong = initialDetails?.songId && !playlist.some(({ id }) => id === initialDetails.songId)
+    ? { id: initialDetails.songId, title: action.invitation.songTitle, artist: action.invitation.songArtist }
+    : null;
+  const song = isEdit
+    ? (playlist.find(({ id }) => id === details.songId) || previousSong)
+    : null;
+  const guestName = details?.guestName.trim().normalize('NFC') || '';
+  const hasChanges = isEdit && (
+    guestName !== initialDetails.guestName.trim().normalize('NFC') || inviter !== previousInviter ||
+    details.lang !== initialDetails.lang || details.songId !== initialDetails.songId
+  );
+  const validDetails = isEdit && Boolean(
+    lang && guestName && guestName.length <= 160 && inviter.length <= 160 &&
+    (inviter || !previousInviter) && (!details.songId || song?.id === details.songId) &&
+    details.songId.length <= 120 && !/[\x00-\x1F\x7F]/.test(guestName + inviter)
+  );
+  const canSubmit = !submitting && (!isEdit || (hasChanges && validDetails));
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    initialFocusRef.current?.focus();
+    return () => dialog.close();
+  }, []);
+
+  const dismiss = () => {
+    if (!submitting) onDismiss();
+  };
+
+  const updateDetails = (field, value) => {
+    setDetails((current) => ({ ...current, [field]: value }));
+    setError('');
+  };
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      if (isEdit) {
+        const { invitation } = action;
+        const sameLanguage = details.lang === initialDetails.lang;
+        const sameSong = details.songId === initialDetails.songId;
+        await onConfirm({
+          guestName,
+          inviter,
+          lang: lang.code,
+          langLabel: (sameLanguage ? invitation.langLabel : '') || lang.name,
+          langFlag: (sameLanguage ? invitation.langFlag : '') || lang.flag,
+          songId: details.songId,
+          songTitle: (sameSong ? invitation.songTitle : '') || song?.title || '',
+          songArtist: (sameSong ? invitation.songArtist : undefined) ?? song?.artist ?? '',
+        });
+      } else {
+        await onConfirm();
+      }
+      onDismiss();
+    } catch (err) {
+      setError(
+        err?.response?.data?.message ||
+          (isEdit
+            ? 'Chưa thể cập nhật thiệp mời. Vui lòng thử lại.'
+            : 'Chưa thể xóa thiệp mời. Vui lòng thử lại.')
+      );
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={`${styles.pinModalCard} ${styles.invActionDialog} ${isEdit ? styles.invDetailsDialog : ''}`}
+      aria-labelledby="inv-action-title"
+      aria-describedby={isEdit ? undefined : 'inv-action-description'}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+    >
+      <form onSubmit={handleSubmit} aria-busy={submitting}>
+        <h3 id="inv-action-title" className={styles.pinModalTitle}>{action.title}</h3>
+        {isEdit ? (
+          <fieldset className={styles.invDetailsFields} disabled={submitting}>
+            <label className={styles.invDetailsFull}>
+              <span className={styles.pinModalLabel}>Tên khách mời</span>
+              <input
+                ref={initialFocusRef}
+                className={styles.textInput}
+                type="text"
+                required
+                maxLength={160}
+                value={details.guestName}
+                onChange={(event) => updateDetails('guestName', event.target.value)}
+              />
+            </label>
+            <label>
+              <span className={styles.pinModalLabel}>Ngôn ngữ</span>
+              <select
+                className={styles.textInput}
+                value={details.lang}
+                onChange={(event) => updateDetails('lang', event.target.value)}
+              >
+                {LANGUAGE_OPTIONS.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+              </select>
+            </label>
+            <label>
+              <span className={styles.pinModalLabel}>Người mời</span>
+              <select
+                className={styles.textInput}
+                value={details.inviterPreset}
+                onChange={(event) => updateDetails('inviterPreset', event.target.value)}
+              >
+                {presets.map((name, index) => <option key={index} value={String(index)}>{name}</option>)}
+                <option value="custom">Người mời khác</option>
+              </select>
+            </label>
+            {details.inviterPreset === 'custom' && (
+              <label className={styles.invDetailsFull}>
+                <span className={styles.pinModalLabel}>Tên người mời</span>
+                <input
+                  className={styles.textInput}
+                  type="text"
+                  required={Boolean(previousInviter)}
+                  maxLength={160}
+                  value={details.customInviter}
+                  onChange={(event) => updateDetails('customInviter', event.target.value)}
+                />
+              </label>
+            )}
+            <label className={styles.invDetailsFull}>
+              <span className={styles.pinModalLabel}>Nhạc nền</span>
+              <select
+                className={styles.textInput}
+                value={details.songId}
+                onChange={(event) => updateDetails('songId', event.target.value)}
+              >
+                {!initialDetails.songId && <option value="">Nhạc mặc định</option>}
+                {previousSong && (
+                  <option value={previousSong.id}>{previousSong.title || previousSong.id} (đã ngừng dùng)</option>
+                )}
+                {playlist.map(({ id, title, artist }) => (
+                  <option key={id} value={id}>{artist ? `${title} — ${artist}` : title}</option>
+                ))}
+              </select>
+            </label>
+          </fieldset>
+        ) : (
+          <p id="inv-action-description" className={styles.pinModalDesc}>{action.description}</p>
+        )}
+        {error && <p id="inv-action-error" className={styles.pinModalError} role="alert">{error}</p>}
+        <div className={styles.pinModalFooter}>
+          <button
+            ref={isEdit ? undefined : initialFocusRef}
+            type="button"
+            className={styles.pinModalCancelBtn}
+            onClick={dismiss}
+            disabled={submitting}
+          >
+            Hủy bỏ
+          </button>
+          <button
+            type="submit"
+            className={isEdit ? styles.btnPrimary : styles.pinModalConfirmBtn}
+            disabled={!canSubmit}
+          >
+            {isEdit ? <Save size={14} /> : <Trash2 size={14} />}
+            {submitting ? (isEdit ? 'Đang lưu…' : 'Đang xóa…') : action.confirmLabel}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+const inviteIdPattern = /^inv_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function createInvitationId() {
+  if (globalThis.crypto.randomUUID) return `inv_${globalThis.crypto.randomUUID()}`;
+
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `inv_${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function withInvitationId(baseGuestUrl, id) {
+  const url = new URL(baseGuestUrl);
+  url.searchParams.set('inviteId', id);
+  return url.toString();
+}
+
+function getConfirmedInvitationIds(side, sideInvitations, rsvps) {
+  const latestById = new Map();
+  const latestLegacyByName = new Map();
+  for (const rsvp of rsvps) {
+    if (rsvp.invitationType !== side) continue;
+    const byIdentity = rsvp.invitationId ? latestById : latestLegacyByName;
+    const key = rsvp.invitationId || normalizeGuestName(rsvp.fullName);
+    if (!key) continue;
+
+    const submittedAt = Date.parse(rsvp.submittedAt) || 0;
+    const previous = byIdentity.get(key);
+    if (!previous || submittedAt > previous.submittedAt) {
+      byIdentity.set(key, { submittedAt, attendance: rsvp.attendance });
+    }
+  }
+
+  const namesByInvitation = new Map();
+  const invitationCountsByName = new Map();
+  for (const item of sideInvitations) {
+    const previousNames = Array.isArray(item.previousGuestNames) ? item.previousGuestNames : [];
+    const names = new Set([item.guestName, ...previousNames].map(normalizeGuestName).filter(Boolean));
+    namesByInvitation.set(item.id, names);
+    for (const name of names) {
+      invitationCountsByName.set(name, (invitationCountsByName.get(name) || 0) + 1);
+    }
+  }
+
+  const confirmedIds = new Set();
+  for (const item of sideInvitations) {
+    const directRsvp = latestById.get(item.id);
+    if (directRsvp) {
+      if (directRsvp.attendance === true) confirmedIds.add(item.id);
+      continue;
+    }
+    if (inviteIdPattern.test(item.id)) continue;
+
+    let latestLegacyRsvp;
+    for (const name of namesByInvitation.get(item.id)) {
+      if (invitationCountsByName.get(name) !== 1) continue;
+      const rsvp = latestLegacyByName.get(name);
+      if (rsvp && (!latestLegacyRsvp || rsvp.submittedAt > latestLegacyRsvp.submittedAt)) {
+        latestLegacyRsvp = rsvp;
+      }
+    }
+    if (latestLegacyRsvp?.attendance === true) confirmedIds.add(item.id);
+  }
+  return confirmedIds;
+}
+
 function isMutualRsvpRecord(item) {
   if (!item) return false;
   if (item.makeStatus === 'skipped') return true;
@@ -537,12 +943,50 @@ function isMutualRsvpRecord(item) {
   );
 }
 
-function resolveRsvpGuestGroup(item) {
+function extractRsvpOptionTexts(opt) {
+  if (!opt) return [];
+  if (typeof opt.label === 'string') return [opt.label.trim()].filter(Boolean);
+  if (opt.label && typeof opt.label === 'object') {
+    return [opt.label.vi, opt.label.en, opt.label.zh]
+      .map((v) => String(v || '').trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function resolveRsvpGuestGroup(item, sideOptionsSources = []) {
   if (!item) return 'bride';
+  const rawSideId = String(item.sideId || '').trim().toLowerCase();
+  if (rawSideId === 'bride' || rawSideId === 'groom' || rawSideId === 'mutual') {
+    return rawSideId;
+  }
+  if (item.makeStatus === 'skipped' || item.skippedMake === true) {
+    return 'mutual';
+  }
+
+  const raw = String(item.side || '').trim();
+  const rawLower = raw.toLowerCase();
+
+  // Match against any customized option labels saved in settings / draft
+  if (rawLower && Array.isArray(sideOptionsSources)) {
+    for (const list of sideOptionsSources) {
+      if (!Array.isArray(list)) continue;
+      for (const opt of list) {
+        if (!opt?.id) continue;
+        const texts = extractRsvpOptionTexts(opt).map((t) => t.toLowerCase());
+        if (texts.includes(rawLower)) {
+          if (opt.id === 'bride' || opt.id === 'groom' || opt.id === 'mutual') {
+            return opt.id;
+          }
+          return opt.id;
+        }
+      }
+    }
+  }
+
   if (isMutualRsvpRecord(item)) return 'mutual';
 
-  const raw = String(item.side || '').trim().toLowerCase();
-  const ascii = raw
+  const ascii = rawLower
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd');
@@ -550,13 +994,13 @@ function resolveRsvpGuestGroup(item) {
   const mentionsGroom =
     ascii.includes('nha trai') ||
     ascii.includes('chu re') ||
-    /\bgroom\b/i.test(raw) ||
-    /新郎|男方/.test(raw);
+    /\bgroom\b/i.test(rawLower) ||
+    /新郎|男方/.test(rawLower);
   const mentionsBride =
     ascii.includes('nha gai') ||
     ascii.includes('co dau') ||
-    /\bbride\b/i.test(raw) ||
-    /新娘|女方/.test(raw);
+    /\bbride\b/i.test(rawLower) ||
+    /新娘|女方/.test(rawLower);
 
   if (mentionsGroom && !mentionsBride) return 'groom';
   if (mentionsBride && !mentionsGroom) return 'bride';
@@ -759,7 +1203,22 @@ export default function Admin() {
   const location = useLocation();
   const navigate = useNavigate();
   const { settings, settingsRevision, invitations, rsvps, hydratedFromServer } = useCmsStore();
-  const playlist = weddingConfig.playlist || [];
+
+  const [currentAdmin, setCurrentAdmin] = useState(() => getCurrentAdminAccount());
+  const isSuperAdmin = currentAdmin?.role === 'super_admin';
+
+  useEffect(() => {
+    const syncAccount = () => setCurrentAdmin(getCurrentAdminAccount());
+    const onStorage = (e) => {
+      if (e.key === ADMIN_SESSION_KEY || e.key === null) syncAccount();
+    };
+    window.addEventListener(ADMIN_SESSION_UPDATED, syncAccount);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(ADMIN_SESSION_UPDATED, syncAccount);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   const [activeTab, setActiveTab] = useState(() =>
     resolveInitialTab(location.pathname, location.search)
@@ -770,6 +1229,17 @@ export default function Admin() {
 
   const [editor, setEditor] = useState(() => ({ draft: settings, base: settings, revision: settingsRevision }));
   const { draft } = editor;
+  const playlist = useMemo(
+    () => resolveEffectivePlaylist(draft?.music || settings?.music),
+    [draft?.music, settings?.music]
+  );
+
+  useEffect(() => {
+    if (!isSuperAdmin && activeTab === 'super-admin') {
+      setActiveTab('dashboard');
+      navigate('/admin', { replace: true });
+    }
+  }, [isSuperAdmin, activeTab, navigate]);
   const setDraft = useCallback((update) => {
     setEditor((current) => ({ ...current, draft: update(current.draft) }));
   }, []);
@@ -846,15 +1316,51 @@ export default function Admin() {
     };
   }, []);
 
+  // ── Super Admin: Sub-Admin Accounts, Section Visibility & Custom Music Manager ──
+  const [adminAccounts, setAdminAccounts] = useState([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [creatingAccount, setCreatingAccount] = useState(false);
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminPin, setNewAdminPin] = useState('');
+  const [showNewAdminPin, setShowNewAdminPin] = useState(false);
+  const [editingAccountId, setEditingAccountId] = useState(null);
+  const [editAccountName, setEditAccountName] = useState('');
+  const [editAccountPin, setEditAccountPin] = useState('');
+  const [busyAccountId, setBusyAccountId] = useState('');
+  const [visibilitySide, setVisibilitySide] = useState('bride');
+
+  const [showAddSongForm, setShowAddSongForm] = useState(false);
+  const [newSongTitle, setNewSongTitle] = useState('');
+  const [newSongArtist, setNewSongArtist] = useState('');
+  const [newSongSrc, setNewSongSrc] = useState('');
+  const [newSongCategory, setNewSongCategory] = useState('vietnam');
+  const [newSongCountry, setNewSongCountry] = useState('Việt Nam');
+  const [newSongDuration, setNewSongDuration] = useState('1:06');
+
+  const fetchAdminAccounts = useCallback(async () => {
+    if (!isSuperAdmin) return;
+    setLoadingAccounts(true);
+    try {
+      const list = await listAdminAccounts();
+      setAdminAccounts(list);
+    } catch (err) {
+      showToast(err?.message || 'Chưa tải được danh sách tài khoản Admin.');
+    } finally {
+      setLoadingAccounts(false);
+    }
+  }, [isSuperAdmin, showToast]);
+
   useEffect(() => {
     if (activeTab === 'guests-bride' || activeTab === 'guests-groom') {
-      void syncInvitations().catch(() => {});
+      void Promise.all([syncInvitations(), syncRsvpConfirmations()]).catch(() => {});
     } else if (activeTab === 'rsvp') {
       void syncRsvpConfirmations().catch(() => {});
     } else if (activeTab === 'dashboard') {
       void syncCmsFromServer().catch(() => {});
+    } else if (activeTab === 'super-admin' && isSuperAdmin) {
+      void fetchAdminAccounts();
     }
-  }, [activeTab]);
+  }, [activeTab, isSuperAdmin, fetchAdminAccounts]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -1459,7 +1965,7 @@ export default function Admin() {
         ? { ...currentMusic, brideDefaultSongId: songId }
         : scope === 'groom'
           ? { ...currentMusic, groomDefaultSongId: songId }
-          : { defaultSongId: songId, brideDefaultSongId: '', groomDefaultSongId: '' };
+          : { ...currentMusic, defaultSongId: songId, brideDefaultSongId: '', groomDefaultSongId: '' };
       const saved = await saveCmsSettings({ ...confirmed.settings, music: nextMusic }, confirmed.revision);
       setEditor((current) => {
         const hasDraft = hasSettingsChanges(current.draft, current.base);
@@ -1469,6 +1975,275 @@ export default function Admin() {
       });
       setPreviewKey((k) => k + 1);
     }, `✓ Đã đặt "${found?.title || songId}" làm nhạc nền (${scopeLabel})!`);
+  };
+
+  // ── Super Admin: Add / Delete / Restore Music Tracks ──
+  const handleAddCustomTrack = async (e) => {
+    e.preventDefault();
+    if (!isSuperAdmin) return;
+    const title = newSongTitle.trim();
+    const artist = newSongArtist.trim() || 'Wedding Melody';
+    const src = newSongSrc.trim();
+    if (!title || !src) {
+      showToast('Vui lòng nhập Tên bài hát và Đường dẫn file âm thanh (.mp3 / .m4a).');
+      return;
+    }
+    if (!/^(https?:\/\/|\/)/i.test(src)) {
+      showToast('Đường dẫn âm thanh phải bắt đầu bằng "/" hoặc "https://".');
+      return;
+    }
+    const slugBase = title
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .replace(/đ/gi, 'd')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36);
+    const id = `custom-${slugBase || 'track'}-${Date.now().toString(36)}`;
+    const catMeta = MUSIC_CATEGORY_OPTIONS.find((c) => c.id === newSongCategory) || MUSIC_CATEGORY_OPTIONS[0];
+    const country = newSongCountry.trim() || catMeta.country;
+    const newTrack = {
+      id,
+      title,
+      artist,
+      country,
+      tag: country,
+      category: newSongCategory,
+      duration: newSongDuration.trim() || '1:06',
+      src,
+      fallbackSrc: src,
+      isCustom: true,
+    };
+
+    await persistCms(async () => {
+      const confirmed = await syncCmsSettings(true);
+      const currentMusic = confirmed.settings.music || {};
+      const nextCustom = [
+        newTrack,
+        ...(Array.isArray(currentMusic.customTracks) ? currentMusic.customTracks : []),
+      ];
+      const nextMusic = {
+        ...currentMusic,
+        customTracks: nextCustom,
+      };
+      const saved = await saveCmsSettings(
+        { ...confirmed.settings, music: nextMusic },
+        confirmed.revision
+      );
+      setEditor((current) => {
+        const hasDraft = hasSettingsChanges(current.draft, current.base);
+        const nextDraft = hasDraft
+          ? { ...current.draft, music: saved.settings.music }
+          : saved.settings;
+        return { draft: nextDraft, base: saved.settings, revision: saved.revision };
+      });
+      setNewSongTitle('');
+      setNewSongArtist('');
+      setNewSongSrc('');
+      setNewSongDuration('1:06');
+      setShowAddSongForm(false);
+    }, `✓ Đã thêm bản nhạc "${title}" vào kho nhạc!`);
+  };
+
+  const handleDeleteTrackConfirmed = async (song) => {
+    if (!isSuperAdmin || !song?.id) return;
+    if (previewSongId === song.id) {
+      previewAudioRef.current?.pause();
+      setPreviewSongId(null);
+    }
+    await persistCms(async () => {
+      const confirmed = await syncCmsSettings(true);
+      const currentMusic = confirmed.settings.music || {};
+      const prevCustom = Array.isArray(currentMusic.customTracks) ? currentMusic.customTracks : [];
+      const prevDeleted = Array.isArray(currentMusic.deletedTrackIds)
+        ? currentMusic.deletedTrackIds
+        : [];
+      const isCustomTrack = prevCustom.some((t) => String(t.id) === String(song.id));
+      const nextCustom = isCustomTrack
+        ? prevCustom.filter((t) => String(t.id) !== String(song.id))
+        : prevCustom;
+      const nextDeleted = isCustomTrack
+        ? prevDeleted
+        : Array.from(new Set([...prevDeleted, String(song.id)]));
+
+      const remaining = resolveEffectivePlaylist({
+        ...currentMusic,
+        customTracks: nextCustom,
+        deletedTrackIds: nextDeleted,
+      });
+      const fallbackDefaultId = remaining[0]?.id || 'young-and-beautiful';
+      const nextMusic = {
+        ...currentMusic,
+        customTracks: nextCustom,
+        deletedTrackIds: nextDeleted,
+        defaultSongId:
+          currentMusic.defaultSongId === song.id ? fallbackDefaultId : currentMusic.defaultSongId,
+        brideDefaultSongId:
+          currentMusic.brideDefaultSongId === song.id ? '' : currentMusic.brideDefaultSongId,
+        groomDefaultSongId:
+          currentMusic.groomDefaultSongId === song.id ? '' : currentMusic.groomDefaultSongId,
+      };
+      const saved = await saveCmsSettings(
+        { ...confirmed.settings, music: nextMusic },
+        confirmed.revision
+      );
+      setEditor((current) => {
+        const hasDraft = hasSettingsChanges(current.draft, current.base);
+        const nextDraft = hasDraft
+          ? { ...current.draft, music: saved.settings.music }
+          : saved.settings;
+        return { draft: nextDraft, base: saved.settings, revision: saved.revision };
+      });
+    }, `✓ Đã xóa bản nhạc "${song.title}" khỏi danh sách!`);
+  };
+
+  const handleRestoreDeletedBuiltInTracks = async () => {
+    if (!isSuperAdmin) return;
+    await persistCms(async () => {
+      const confirmed = await syncCmsSettings(true);
+      const currentMusic = confirmed.settings.music || {};
+      const nextMusic = {
+        ...currentMusic,
+        deletedTrackIds: [],
+      };
+      const saved = await saveCmsSettings(
+        { ...confirmed.settings, music: nextMusic },
+        confirmed.revision
+      );
+      setEditor((current) => {
+        const hasDraft = hasSettingsChanges(current.draft, current.base);
+        const nextDraft = hasDraft
+          ? { ...current.draft, music: saved.settings.music }
+          : saved.settings;
+        return { draft: nextDraft, base: saved.settings, revision: saved.revision };
+      });
+    }, '✓ Đã khôi phục toàn bộ các bản nhạc mặc định đã xóa!');
+  };
+
+  // ── Super Admin: Section Visibility Toggle Handlers ──
+  const toggleSectionVisibilityField = (sideKey, sectionKey) => {
+    if (!isSuperAdmin) return;
+    setDraft((prev) => {
+      const currentVis = resolveSectionVisibility(prev?.[sideKey]?.sectionVisibility);
+      return {
+        ...prev,
+        [sideKey]: {
+          ...(prev?.[sideKey] || {}),
+          sectionVisibility: {
+            ...currentVis,
+            [sectionKey]: !currentVis[sectionKey],
+          },
+        },
+      };
+    });
+  };
+
+  const showAllSectionsForSide = (sideKey) => {
+    if (!isSuperAdmin) return;
+    setDraft((prev) => ({
+      ...prev,
+      [sideKey]: {
+        ...(prev?.[sideKey] || {}),
+        sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
+      },
+    }));
+  };
+
+  const copySectionVisibilityToOtherSide = (fromSide) => {
+    if (!isSuperAdmin) return;
+    const toSide = fromSide === 'bride' ? 'groom' : 'bride';
+    setDraft((prev) => {
+      const sourceVis = resolveSectionVisibility(prev?.[fromSide]?.sectionVisibility);
+      return {
+        ...prev,
+        [toSide]: {
+          ...(prev?.[toSide] || {}),
+          sectionVisibility: { ...sourceVis },
+        },
+      };
+    });
+    showToast(
+      `✓ Đã áp dụng cấu hình ẩn/hiện sang ${toSide === 'groom' ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'} — bấm Lưu để đồng bộ!`
+    );
+  };
+
+  // ── Super Admin: Sub-Admin Account Handlers ──
+  const handleCreateSubAdmin = async (e) => {
+    e.preventDefault();
+    if (!isSuperAdmin || creatingAccount) return;
+    const displayName = newAdminName.trim() || 'Admin';
+    const pin = newAdminPin.trim();
+    if (!/^[0-9]{1,32}$/.test(pin)) {
+      showToast('Mật mã Admin phải là chữ số (1–32 số).');
+      return;
+    }
+    setCreatingAccount(true);
+    try {
+      const created = await createAdminAccount({ displayName, pin });
+      setAdminAccounts((prev) => [...prev, created]);
+      setNewAdminName('');
+      setNewAdminPin('');
+      setShowNewAdminPin(false);
+      showToast(`✓ Đã tạo tài khoản "${created.displayName}"!`);
+    } catch (err) {
+      showToast(err?.message || 'Chưa tạo được tài khoản Admin.');
+    } finally {
+      setCreatingAccount(false);
+    }
+  };
+
+  const handleSaveSubAdminEdit = async (accountId) => {
+    if (!isSuperAdmin || busyAccountId) return;
+    const trimmedPin = editAccountPin.trim();
+    if (trimmedPin && !/^[0-9]{1,32}$/.test(trimmedPin)) {
+      showToast('Mật mã mới phải là chữ số (1–32 số).');
+      return;
+    }
+    setBusyAccountId(accountId);
+    try {
+      const patch = {
+        displayName: editAccountName.trim() || 'Admin',
+        ...(trimmedPin ? { pin: trimmedPin } : {}),
+      };
+      const res = await updateAdminAccount(accountId, patch);
+      setAdminAccounts((prev) =>
+        prev.map((acc) => (acc.id === accountId ? res.account : acc))
+      );
+      setEditingAccountId(null);
+      setEditAccountName('');
+      setEditAccountPin('');
+      showToast(
+        trimmedPin
+          ? `✓ Đã cập nhật mật mã mới cho "${res.account.displayName}"!`
+          : `✓ Đã cập nhật tên hiển thị cho "${res.account.displayName}"!`
+      );
+    } catch (err) {
+      showToast(err?.message || 'Chưa cập nhật được tài khoản Admin.');
+    } finally {
+      setBusyAccountId('');
+    }
+  };
+
+  const handleToggleLockSubAdmin = async (acc) => {
+    if (!isSuperAdmin || busyAccountId || acc.role === 'super_admin') return;
+    const nextLocked = !acc.isLocked;
+    setBusyAccountId(acc.id);
+    try {
+      const res = await updateAdminAccount(acc.id, { isLocked: nextLocked });
+      setAdminAccounts((prev) =>
+        prev.map((item) => (item.id === acc.id ? res.account : item))
+      );
+      showToast(
+        nextLocked
+          ? `✓ Đã khóa tài khoản "${acc.displayName}" và ngắt toàn bộ phiên truy cập!`
+          : `✓ Đã mở khóa tài khoản "${acc.displayName}"!`
+      );
+    } catch (err) {
+      showToast(err?.message || 'Chưa thay đổi được trạng thái khóa tài khoản.');
+    } finally {
+      setBusyAccountId('');
+    }
   };
 
   // ── Guest Link Builder State (Separated Clearly Between Bride & Groom, synced with DB names & selected language) ──
@@ -1501,7 +2276,11 @@ export default function Admin() {
     groom: '',
   });
   const guestInputRef = useRef(null);
-  const qrRef = useRef(null);
+  const cardQrRefs = useRef(new Map());
+  const draftCardIdMapRef = useRef(new Map());
+  const explicitlyCreatedInvitationIds = useRef(new Set());
+  const [creatingBatch, setCreatingBatch] = useState(false);
+  const [batchQrProgress, setBatchQrProgress] = useState(null);
 
   const activePresetIdx = presetIdxBySide[guestCardSide] ?? 0;
   const customInviter = customInviterBySide[guestCardSide];
@@ -1551,33 +2330,61 @@ export default function Admin() {
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin : 'https://wedding.dinhhuy-thuhien.love';
 
-  const generatedUrl = useMemo(() => {
-    if (!guestName.trim()) return '';
-    const params = new URLSearchParams();
-    setSafeInvitationParams(params, {
-      guestName: guestName.trim(),
-      inviter: activeInviter,
-      songId: selectedSongId,
-      lang: selectedLang,
-    });
+  const parsedGuestNames = useMemo(
+    () =>
+      String(guestName || '')
+        .split(/[,，]+/)
+        .map((part) => part.trim())
+        .filter(Boolean),
+    [guestName]
+  );
+
+  const generatedGuestCards = useMemo(() => {
+    if (parsedGuestNames.length === 0) return [];
     const routePath = guestCardSide === 'groom' ? '/chu-re' : '/';
-    return `${baseUrl}${routePath}?${params.toString()}`;
-  }, [guestName, activeInviter, selectedSongId, selectedLang, baseUrl, guestCardSide]);
+    return parsedGuestNames.map((name, index) => {
+      const params = new URLSearchParams();
+      setSafeInvitationParams(params, {
+        guestName: name,
+        inviter: activeInviter,
+        songId: selectedSongId,
+        lang: selectedLang,
+      });
+      const cardBaseUrl = `${baseUrl}${routePath}?${params.toString()}`;
+      const stableKey = `${index}|${cardBaseUrl}`;
+      let id = draftCardIdMapRef.current.get(stableKey);
+      if (!id) {
+        id = createInvitationId();
+        draftCardIdMapRef.current.set(stableKey, id);
+      }
+      const url = withInvitationId(cardBaseUrl, id);
+      return {
+        key: `${index}:${id}`,
+        index,
+        guestName: name,
+        id,
+        baseUrl: cardBaseUrl,
+        url,
+      };
+    });
+  }, [parsedGuestNames, activeInviter, selectedSongId, selectedLang, baseUrl, guestCardSide]);
+
+  const syncedInvitationIdSet = useMemo(() => {
+    const set = new Set();
+    for (const item of invitations) {
+      if (item?.id && item.syncedToDb !== false) {
+        set.add(String(item.id));
+      }
+    }
+    return set;
+  }, [invitations]);
 
   const handleAddPrefix = (prefix) => {
     const isZhSuffix = selectedLang === 'zh' && ZH_SUFFIX_HONORIFICS.has(prefix);
-    setGuestName((prev) => {
-      const trimmed = prev.trim();
+    const applyToSegment = (segment) => {
+      const trimmed = segment.trim();
       if (isZhSuffix) {
-        if (!trimmed) {
-          requestAnimationFrame(() => {
-            if (guestInputRef.current) {
-              guestInputRef.current.focus();
-              guestInputRef.current.setSelectionRange(0, 0);
-            }
-          });
-          return prefix;
-        }
+        if (!trimmed) return prefix;
         if (trimmed.endsWith(prefix)) return trimmed;
         if (trimmed.startsWith(prefix) && trimmed.length > prefix.length) {
           return `${trimmed.slice(prefix.length).trim()}${prefix}`;
@@ -1588,12 +2395,33 @@ export default function Admin() {
       if (!trimmed) return `${prefix}${sep}`;
       if (trimmed.toLowerCase().startsWith(prefix.toLowerCase())) return trimmed;
       return `${prefix}${sep}${trimmed}`;
+    };
+
+    setGuestName((prev) => {
+      const raw = String(prev || '');
+      const lastCommaIdx = Math.max(raw.lastIndexOf(','), raw.lastIndexOf('，'));
+      if (lastCommaIdx >= 0) {
+        const before = raw.slice(0, lastCommaIdx + 1);
+        const after = raw.slice(lastCommaIdx + 1);
+        const nextAfter = applyToSegment(after);
+        return `${before} ${nextAfter}`;
+      }
+      if (isZhSuffix && !raw.trim()) {
+        requestAnimationFrame(() => {
+          if (guestInputRef.current) {
+            guestInputRef.current.focus();
+            guestInputRef.current.setSelectionRange(0, 0);
+          }
+        });
+      }
+      return applyToSegment(raw);
     });
   };
 
-  const buildCurrentGuestPayload = () => ({
+  const buildGuestPayloadForCard = (card) => ({
+    id: card.id,
     side: guestCardSide,
-    guestName: guestName.trim(),
+    guestName: card.guestName,
     inviter: activeInviter,
     lang: selectedLang,
     langLabel: activeLangObj.name,
@@ -1601,48 +2429,107 @@ export default function Admin() {
     songId: activeSong.id,
     songTitle: activeSong.title,
     songArtist: activeSong.artist,
-    url: generatedUrl,
+    url: card.url,
   });
 
-  const handleCreateAndCopyLink = async () => {
-    if (!generatedUrl || !guestName.trim()) return;
+  const ensureCardCreated = async (card) => {
+    if (!card?.id || !card?.url) return null;
+    if (syncedInvitationIdSet.has(String(card.id))) {
+      return { syncedToDb: true, alreadyExisted: true };
+    }
+    explicitlyCreatedInvitationIds.current.add(card.id);
+    const created = await recordCreatedInvitation(buildGuestPayloadForCard(card));
+    return { ...created, alreadyExisted: false };
+  };
+
+  const handleCreateAllGuestCards = async () => {
+    if (generatedGuestCards.length === 0 || creatingBatch) return;
+    setCreatingBatch(true);
+    try {
+      let createdCount = 0;
+      let syncedCount = 0;
+      let alreadyCount = 0;
+      for (const card of generatedGuestCards) {
+        const res = await ensureCardCreated(card);
+        if (res?.alreadyExisted) {
+          alreadyCount += 1;
+        } else {
+          createdCount += 1;
+          if (res?.syncedToDb) syncedCount += 1;
+        }
+      }
+      if (createdCount === 0 && alreadyCount > 0) {
+        showToast(
+          alreadyCount > 1
+            ? `✓ Tất cả ${alreadyCount} thiệp mời đã được tạo sẵn!`
+            : `✓ Thiệp mời của "${generatedGuestCards[0].guestName}" đã được tạo sẵn!`
+        );
+      } else if (syncedCount === createdCount) {
+        showToast(
+          generatedGuestCards.length > 1
+            ? `✓ Đã tạo thành công ${createdCount} thiệp mời!`
+            : `✓ Đã tạo thiệp mời cho "${generatedGuestCards[0].guestName}"!`
+        );
+      } else {
+        showToast(
+          `Đã lưu ${syncedCount}/${createdCount} thiệp — vui lòng bấm Đồng bộ nếu còn thiệp chờ.`
+        );
+      }
+    } catch {
+      showToast('Chưa thể tạo đầy đủ thiệp mời. Vui lòng thử lại.');
+    } finally {
+      setCreatingBatch(false);
+    }
+  };
+
+  const handleCopySingleCardLink = async (card) => {
+    if (!card?.url) return;
     let copied = false;
     try {
-      await navigator.clipboard.writeText(generatedUrl);
+      await navigator.clipboard.writeText(card.url);
       copied = true;
     } catch {
       copied = false;
     }
-    const created = await recordCreatedInvitation(buildCurrentGuestPayload());
-    if (created.syncedToDb) {
+    const res = await ensureCardCreated(card);
+    if (copied) {
       showToast(
-        copied
-          ? `Đã tạo thiệp & sao chép link cho "${guestName.trim()}"!`
-          : `Đã tạo thiệp cho "${guestName.trim()}" — vui lòng sao chép link thủ công.`
+        res?.syncedToDb !== false
+          ? `✓ Đã sao chép link mời của "${card.guestName}"!`
+          : `Đã sao chép link của "${card.guestName}" (đang chờ đồng bộ).`
       );
     } else {
-      showToast(
-        copied
-          ? `Đã sao chép link, nhưng chưa đồng bộ được — vui lòng bấm Đồng bộ!`
-          : `Chưa lưu được thiệp — vui lòng kiểm tra kết nối và bấm Đồng bộ.`
-      );
+      showToast(`Chưa thể tự động sao chép link của "${card.guestName}".`);
     }
   };
 
-  const handlePreviewNewGuestCard = async (e) => {
+  const handlePreviewSingleCard = async (e, card) => {
     e.preventDefault();
-    if (!generatedUrl || !guestName.trim()) return;
-    const previewWin = window.open('about:blank', '_blank');
-    if (!invitations.some((x) => x.url === generatedUrl && x.syncedToDb !== false)) {
-      const created = await recordCreatedInvitation(buildCurrentGuestPayload());
-      if (created.syncedToDb) {
-        showToast(`Đã tạo thiệp của "${guestName.trim()}" & mở xem thử!`);
+    if (!card?.url) return;
+    const targetUrl = card.url;
+    const previewWin = window.open('', '_blank');
+    if (previewWin && !previewWin.closed) {
+      try {
+        previewWin.document.title = 'Đang mở thiệp mời…';
+        previewWin.document.body.innerHTML =
+          '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#e8e1e8;color:#453e4b;font-family:system-ui,sans-serif;font-size:15px;">Đang chuẩn bị thiệp mời…</div>';
+      } catch {
+        // ignore cross-origin or restricted blank document
       }
     }
-    if (previewWin) {
-      previewWin.location.href = generatedUrl;
-    } else {
-      window.open(generatedUrl, '_blank', 'noopener,noreferrer');
+    try {
+      const res = await ensureCardCreated(card);
+      if (res && !res.alreadyExisted && res.syncedToDb) {
+        showToast(`Đã tạo thiệp của "${card.guestName}" & mở xem thử!`);
+      }
+    } catch {
+      // still navigate the preview tab cleanly even if sync encountered an issue
+    } finally {
+      if (previewWin && !previewWin.closed) {
+        previewWin.location.replace(targetUrl);
+      } else {
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      }
     }
   };
 
@@ -1655,9 +2542,10 @@ export default function Admin() {
     }
   };
 
-  const handleCopyMessage = async () => {
-    if (!generatedUrl || !guestName.trim()) return;
-    const cleanGuest = guestName.trim();
+  const handleCopyMessage = async (targetCard = generatedGuestCards[0]) => {
+    if (!targetCard?.url || !targetCard?.guestName) return;
+    const cleanGuest = targetCard.guestName;
+    const targetUrl = targetCard.url;
     const enGuest = cleanGuest.replace(/^dear\s+/i, '').trim() || cleanGuest;
     const zhGreeting = /^(亲爱的|尊敬的)/.test(cleanGuest)
       ? `${cleanGuest}：`
@@ -1673,31 +2561,31 @@ export default function Admin() {
 
     if (isGroom) {
       if (selectedLang === 'en') {
-        msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of ${gEn.shortName || 'Dinh Huy'} and ${bEn.shortName || 'Thu Hien'} at ${gEn.venueHall || 'White Palace'} (${gEn.address || gVi.address || ''}) — ${gVi.dateShort || '24.01.2027'}.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${generatedUrl}\n\nYour presence would be a great honor and joy for our family.`;
+        msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of ${gEn.shortName || 'Dinh Huy'} and ${bEn.shortName || 'Thu Hien'} at ${gEn.venueHall || 'White Palace'} (${gEn.address || gVi.address || ''}) — ${gVi.dateShort || '24.01.2027'}.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${targetUrl}\n\nYour presence would be a great honor and joy for our family.`;
       } else if (selectedLang === 'zh') {
-        msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临 ${gZh.venueHall || 'White Palace'}（${gZh.address || ''}）参加${gZh.shortName || chineseNames.groom.shortName}与${bZh.shortName || chineseNames.bride.shortName}的${gZh.ceremonyTitle || '新婚晚宴'}（${gVi.dateShort || '2027.01.24'}）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${generatedUrl}\n\n您的莅临是我们全家的荣幸，也将为我们带来无比的喜悦！`;
+        msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临 ${gZh.venueHall || 'White Palace'}（${gZh.address || ''}）参加${gZh.shortName || chineseNames.groom.shortName}与${bZh.shortName || chineseNames.bride.shortName}的${gZh.ceremonyTitle || '新婚晚宴'}（${gVi.dateShort || '2027.01.24'}）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${targetUrl}\n\n您的莅临是我们全家的荣幸，也将为我们带来无比的喜悦！`;
       } else {
-        msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng ${gVi.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShortLive} & ${brideShortLive} tại ${gVi.venueHall || 'Nhà Hàng White Palace'} — ${gVi.address || ''} (${gVi.dateShort || '24.01.2027'})!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${generatedUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
+        msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng ${gVi.ceremonyTitle || 'Lễ Thành Hôn'} của ${groomShortLive} & ${brideShortLive} tại ${gVi.venueHall || 'Nhà Hàng White Palace'} — ${gVi.address || ''} (${gVi.dateShort || '24.01.2027'})!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${targetUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
       }
     } else if (selectedLang === 'en') {
-      msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of ${bEn.shortName || 'Thu Hien'} and ${gEn.shortName || 'Dinh Huy'} at ${bEn.venueHall || "the Bride's family residence"} (${bEn.address || bVi.address || ''}) — ${bVi.dateShort || '17.01.2027'}.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${generatedUrl}\n\nYour presence would be a great honor and joy for our family.`;
+      msg = `Dear ${enGuest},\n\nOur family warmly invites you to celebrate the wedding of ${bEn.shortName || 'Thu Hien'} and ${gEn.shortName || 'Dinh Huy'} at ${bEn.venueHall || "the Bride's family residence"} (${bEn.address || bVi.address || ''}) — ${bVi.dateShort || '17.01.2027'}.\n\n🎵 Dedicated melody for you: "${activeSong.title}" - ${activeSong.artist}\n✨ Open your personalized English wedding invitation here:\n${targetUrl}\n\nYour presence would be a great honor and joy for our family.`;
     } else if (selectedLang === 'zh') {
-      msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临参加${bZh.shortName || chineseNames.bride.shortName}与${gZh.shortName || chineseNames.groom.shortName}的${bZh.ceremonyTitle || '女方婚礼仪式暨喜宴'}（${bVi.dateShort || '2027.01.17'}）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${generatedUrl}\n\n衷心期待您的光临，与我们全家共享这份珍贵的幸福时刻！`;
+      msg = `${zhGreeting}\n\n谨以满怀喜悦之心，我们全家诚挚邀请您莅临参加${bZh.shortName || chineseNames.bride.shortName}与${gZh.shortName || chineseNames.groom.shortName}的${bZh.ceremonyTitle || '女方婚礼仪式暨喜宴'}（${bVi.dateShort || '2027.01.17'}）！\n\n🎵 为您专属挑选的旋律：《${activeSong.title}》- ${activeSong.artist}\n✨ 点击开启您的专属中文电子婚礼请柬：\n${targetUrl}\n\n衷心期待您的光临，与我们全家共享这份珍贵的幸福时刻！`;
     } else {
-      msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng ${bVi.ceremonyTitle || 'Lễ Vu Quy'} của ${brideShortLive} & ${groomShortLive} tại ${bVi.venueHall || 'Tư gia Nhà Gái'} (${bVi.dateShort || '17.01.2027'})!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${generatedUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
+      msg = `Trân trọng kính mời ${cleanGuest} đến tham dự tiệc mừng ${bVi.ceremonyTitle || 'Lễ Vu Quy'} của ${brideShortLive} & ${groomShortLive} tại ${bVi.venueHall || 'Tư gia Nhà Gái'} (${bVi.dateShort || '17.01.2027'})!\n\n🎵 Giai điệu dành riêng cho ${cleanGuest}: "${activeSong.title}" - ${activeSong.artist}\n✨ Xem thiệp mời cưới online tại đây:\n${targetUrl}\n\nSự hiện diện của ${cleanGuest} là niềm vinh hạnh và hạnh phúc lớn của gia đình chúng mình!`;
     }
 
     try {
       await navigator.clipboard.writeText(msg);
-      if (!invitations.some((x) => x.url === generatedUrl)) {
-        const created = await recordCreatedInvitation(buildCurrentGuestPayload());
+      const res = await ensureCardCreated(targetCard);
+      if (res && !res.alreadyExisted) {
         showToast(
-          created.syncedToDb
-            ? `Đã sao chép lời mời mẫu & tạo thiệp thành công!`
+          res.syncedToDb
+            ? `✓ Đã sao chép lời mời mẫu & tạo thiệp cho "${cleanGuest}"!`
             : `Đã sao chép lời mời mẫu (đang chờ đồng bộ).`
         );
       } else {
-        showToast(`Đã sao chép mẫu lời mời (${activeLangObj.name})!`);
+        showToast(`✓ Đã sao chép mẫu lời mời (${activeLangObj.name})!`);
       }
     } catch {
       showToast('Không thể sao chép văn bản.');
@@ -1739,41 +2627,141 @@ export default function Admin() {
     };
   };
 
-  const triggerQrCardFileDownload = (dataUrl, sideKey, guestLabel, langCode, monogramLabel = dynamicCoupleMonogram) => {
-    const a = document.createElement('a');
-    a.href = dataUrl;
+  const buildQrCardFilename = (sideKey, guestLabel, langCode, monogramLabel = dynamicCoupleMonogram) => {
     const sideSlug = sideKey === 'groom' ? 'ChuRe' : 'CoDau';
     const safeGuest =
       String(guestLabel || 'Khach')
         .trim()
         .replace(/[\\/:*?"<>|]+/g, '')
         .replace(/\s+/g, '-') || 'Khach';
-    a.download = `Thiep-QR-${monogramLabel || 'HH'}-${sideSlug}-${safeGuest}-${String(langCode || 'vi').toUpperCase()}.png`;
-    a.click();
+    return `Thiep-QR-${monogramLabel || 'HH'}-${sideSlug}-${safeGuest}-${String(langCode || 'vi').toUpperCase()}.png`;
   };
 
-  const handleDownloadQr = async () => {
-    const canvas = qrRef.current?.querySelector('canvas');
-    if (!canvas) return;
+  const dataUrlToUint8Array = (dataUrl) => {
+    const base64 = String(dataUrl || '').split(',')[1] || '';
+    const binary = window.atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  };
+
+  const triggerBlobFileDownload = (blob, filename) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(objectUrl);
+    }, 15000);
+  };
+
+  const triggerQrCardFileDownload = (dataUrl, sideKey, guestLabel, langCode, monogramLabel = dynamicCoupleMonogram) => {
+    const filename = buildQrCardFilename(sideKey, guestLabel, langCode, monogramLabel);
+    const bytes = dataUrlToUint8Array(dataUrl);
+    triggerBlobFileDownload(new Blob([bytes], { type: 'image/png' }), filename);
+  };
+
+  const isMobileBrowser = () => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isIpadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua) || isIpadOs;
+  };
+
+  const handleDownloadAllQrs = async () => {
+    if (generatedGuestCards.length === 0 || batchQrProgress) return;
+    const total = generatedGuestCards.length;
+    setBatchQrProgress({ done: 0, total });
     try {
       const meta = buildQrCardMetadata(guestCardSide, selectedLang);
-      const cardDataUrl = await renderWeddingQrCardDataUrl({
-        qrCanvas: canvas,
-        side: guestCardSide,
-        guestName: guestName.trim(),
-        inviter: activeInviter,
-        lang: selectedLang,
-        ...meta,
-      });
-      triggerQrCardFileDownload(cardDataUrl, guestCardSide, guestName, selectedLang);
-      if (generatedUrl && guestName.trim() && !invitations.some((x) => x.url === generatedUrl)) {
-        void recordCreatedInvitation(buildCurrentGuestPayload());
+      const useZipArchive = total > 1 && isMobileBrowser();
+      const zipEntries = [];
+      const usedNames = new Map();
+      let downloaded = 0;
+
+      for (let i = 0; i < total; i += 1) {
+        const card = generatedGuestCards[i];
+        // Ensure each card is created in DB so the scanned QR link is immediately valid
+        try {
+          await ensureCardCreated(card);
+        } catch {
+          // continue downloading QR even if sync needs retry
+        }
+
+        const container = cardQrRefs.current.get(card.id);
+        const canvas = container?.querySelector('canvas');
+        if (!canvas) continue;
+
+        const cardDataUrl = await renderWeddingQrCardDataUrl({
+          qrCanvas: canvas,
+          side: guestCardSide,
+          guestName: card.guestName,
+          inviter: activeInviter,
+          lang: selectedLang,
+          ...meta,
+        });
+
+        if (useZipArchive) {
+          const baseName = buildQrCardFilename(
+            guestCardSide,
+            card.guestName,
+            selectedLang,
+            meta.monogram
+          );
+          const count = (usedNames.get(baseName) || 0) + 1;
+          usedNames.set(baseName, count);
+          const uniqueName =
+            count > 1 ? baseName.replace(/\.png$/i, `-${count}.png`) : baseName;
+          zipEntries.push({
+            name: uniqueName,
+            content: dataUrlToUint8Array(cardDataUrl),
+          });
+          downloaded += 1;
+          setBatchQrProgress({ done: downloaded, total });
+        } else {
+          triggerQrCardFileDownload(
+            cardDataUrl,
+            guestCardSide,
+            card.guestName,
+            selectedLang,
+            meta.monogram
+          );
+          downloaded += 1;
+          setBatchQrProgress({ done: downloaded, total });
+
+          if (i < total - 1) {
+            await new Promise((resolve) => window.setTimeout(resolve, 250));
+          }
+        }
       }
-      showToast(
-        `Đã tải thiệp QR dập nổi ${meta.monogram} (${meta.dateShort}) cho "${guestName.trim()}"!`
-      );
+
+      if (useZipArchive && zipEntries.length > 0) {
+        const sideSlug = guestCardSide === 'groom' ? 'ChuRe' : 'CoDau';
+        const zipBytes = buildZipUint8Array(zipEntries);
+        const zipFilename = `Thiep-QR-${meta.monogram || 'HH'}-${sideSlug}-${zipEntries.length}-thiep-${String(selectedLang || 'vi').toUpperCase()}.zip`;
+        triggerBlobFileDownload(new Blob([zipBytes], { type: 'application/zip' }), zipFilename);
+        showToast(
+          `✓ Đã tải tệp ZIP gồm đủ ${zipEntries.length} thiệp QR dập nổi (bấm vào tệp ZIP để giải nén toàn bộ ảnh)!`
+        );
+      } else if (downloaded > 0) {
+        showToast(
+          downloaded > 1
+            ? `✓ Đã tải đồng loạt ${downloaded} thiệp QR dập nổi ${meta.monogram} (${meta.dateShort})!`
+            : `✓ Đã tải thiệp QR dập nổi ${meta.monogram} (${meta.dateShort}) cho "${generatedGuestCards[0].guestName}"!`
+        );
+      } else {
+        showToast('Không thể khởi tạo mã QR. Vui lòng thử lại.');
+      }
     } catch {
       showToast('Không thể tạo ảnh thiệp QR. Vui lòng thử lại.');
+    } finally {
+      setBatchQrProgress(null);
     }
   };
 
@@ -1810,13 +2798,19 @@ export default function Admin() {
   // ── Created Invitations Filtering & Pagination (Scoped Strictly to Active Bride / Groom Guest Page) ──
   const [invSearch, setInvSearch] = useState('');
   const [invInviterFilter, setInvInviterFilter] = useState('all');
+  const [invStatusFilter, setInvStatusFilter] = useState('all');
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(30);
+  const [invSelection, setInvSelection] = useState(null);
+  const [invAction, setInvAction] = useState(null);
+  const [invDeletePending, setInvDeletePending] = useState(false);
 
   useEffect(() => {
     setInvPage(1);
     setInvSearch('');
     setInvInviterFilter('all');
+    setInvStatusFilter('all');
+    setInvSelection(null);
     setGuestMusicPage(1);
   }, [guestCardSide]);
 
@@ -1827,6 +2821,11 @@ export default function Admin() {
         return itemSide === guestCardSide;
       }),
     [invitations, guestCardSide]
+  );
+
+  const confirmedInvitationIds = useMemo(
+    () => getConfirmedInvitationIds(guestCardSide, sideInvitations, rsvps),
+    [guestCardSide, sideInvitations, rsvps]
   );
 
   const inviterFilterOptions = useMemo(() => {
@@ -1842,6 +2841,8 @@ export default function Admin() {
   const filteredInvitations = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
     return sideInvitations.filter((item) => {
+      const status = confirmedInvitationIds.has(item.id) ? 'confirmed' : 'unconfirmed';
+      if (invStatusFilter !== 'all' && status !== invStatusFilter) return false;
       const canonicalVi = localizeInviterName(item.inviter || '', 'vi', settings);
       const displayInviter = localizeInviterName(item.inviter || '', item.lang || 'vi', settings);
       if (invInviterFilter !== 'all' && canonicalVi !== invInviterFilter) {
@@ -1853,7 +2854,7 @@ export default function Admin() {
       }
       return true;
     });
-  }, [sideInvitations, invInviterFilter, invSearch, settings]);
+  }, [sideInvitations, confirmedInvitationIds, invStatusFilter, invInviterFilter, invSearch, settings]);
 
   const totalInvPages = Math.max(1, Math.ceil(filteredInvitations.length / invPageSize));
   const safeInvPage = Math.min(invPage, totalInvPages);
@@ -1861,6 +2862,133 @@ export default function Admin() {
     const start = (safeInvPage - 1) * invPageSize;
     return filteredInvitations.slice(start, start + invPageSize);
   }, [filteredInvitations, safeInvPage, invPageSize]);
+
+  const selectedInvIds = useMemo(() => {
+    if (invSelection?.side !== guestCardSide) return new Set();
+    return new Set(sideInvitations.filter(({ id }) => invSelection.ids.has(id)).map(({ id }) => id));
+  }, [guestCardSide, invSelection, sideInvitations]);
+  const selectedOnPage = pagedInvitations.filter(({ id }) => selectedInvIds.has(id)).length;
+  const selectedOutsideFilter = selectedInvIds.size -
+    filteredInvitations.filter(({ id }) => selectedInvIds.has(id)).length;
+  const pageSelectionProps = {
+    checked: pagedInvitations.length > 0 && selectedOnPage === pagedInvitations.length,
+    mixed: selectedOnPage > 0 && selectedOnPage < pagedInvitations.length,
+    disabled: invDeletePending,
+    onChange: (checked) => changeInvitationSelection(pagedInvitations.map(({ id }) => id), checked),
+  };
+
+  function changeInvitationSelection(changedIds, checked) {
+    setInvSelection((previous) => {
+      const ids = new Set(previous?.side === guestCardSide ? previous.ids : []);
+      for (const id of changedIds) {
+        if (checked) ids.add(id);
+        else ids.delete(id);
+      }
+      return { side: guestCardSide, ids };
+    });
+  }
+
+  // ── Dynamic RSVP Group Options & Labels Synced from Configured Settings ──
+  const rsvpOptionSources = useMemo(
+    () => [
+      draft?.bride?.rsvpSideOptions,
+      draft?.groom?.rsvpSideOptions,
+      settings?.bride?.rsvpSideOptions,
+      settings?.groom?.rsvpSideOptions,
+    ],
+    [
+      draft?.bride?.rsvpSideOptions,
+      draft?.groom?.rsvpSideOptions,
+      settings?.bride?.rsvpSideOptions,
+      settings?.groom?.rsvpSideOptions,
+    ]
+  );
+
+  const rsvpGroupMeta = useMemo(() => {
+    const getViFromList = (list, targetId) => {
+      if (!Array.isArray(list)) return '';
+      const found = list.find((o) => o && o.id === targetId);
+      if (!found) return '';
+      if (typeof found.label === 'string') return found.label.trim();
+      return String(found.label?.vi || found.label?.en || found.label?.zh || '').trim();
+    };
+
+    const pickConfiguredLabel = (targetId, factoryDefaultVi, shortFallback) => {
+      const candidates = [
+        getViFromList(draft?.bride?.rsvpSideOptions, targetId),
+        getViFromList(draft?.groom?.rsvpSideOptions, targetId),
+        getViFromList(settings?.bride?.rsvpSideOptions, targetId),
+        getViFromList(settings?.groom?.rsvpSideOptions, targetId),
+      ].filter(Boolean);
+
+      const customized = candidates.find((label) => label !== factoryDefaultVi);
+      if (customized) return customized;
+      return shortFallback;
+    };
+
+    const customGroupsMap = new Map();
+    for (const list of [
+      draft?.bride?.rsvpSideOptions,
+      draft?.groom?.rsvpSideOptions,
+      settings?.bride?.rsvpSideOptions,
+      settings?.groom?.rsvpSideOptions,
+    ]) {
+      if (!Array.isArray(list)) continue;
+      for (const opt of list) {
+        if (!opt?.id || opt.enabled === false) continue;
+        if (opt.id === 'bride' || opt.id === 'groom' || opt.id === 'mutual') continue;
+        if (!customGroupsMap.has(opt.id)) {
+          const viText =
+            typeof opt.label === 'string'
+              ? opt.label.trim()
+              : String(opt.label?.vi || opt.label?.en || opt.label?.zh || '').trim();
+          if (viText) customGroupsMap.set(opt.id, viText);
+        }
+      }
+    }
+
+    return {
+      brideLabel: pickConfiguredLabel('bride', 'Nhà Gái (Cô Dâu)', 'Cô dâu'),
+      groomLabel: pickConfiguredLabel('groom', 'Nhà Trai (Chú Rể)', 'Chú rể'),
+      mutualLabel: pickConfiguredLabel('mutual', 'Cả hai (Bạn chung)', 'Bạn chung'),
+      customGroups: Array.from(customGroupsMap.entries()).map(([id, label]) => ({ id, label })),
+    };
+  }, [
+    draft?.bride?.rsvpSideOptions,
+    draft?.groom?.rsvpSideOptions,
+    settings?.bride?.rsvpSideOptions,
+    settings?.groom?.rsvpSideOptions,
+  ]);
+
+  const formatRsvpDisplaySide = useCallback(
+    (item) => {
+      const group = resolveRsvpGuestGroup(item, rsvpOptionSources);
+      const rawSide = String(item?.side || '').trim();
+      if (
+        group === 'mutual' &&
+        rsvpGroupMeta.mutualLabel !== 'Bạn chung' &&
+        (!rawSide || rawSide === 'Cả hai (Bạn chung)' || rawSide === 'Both / Mutual Friends' || rawSide === '双方共同好友')
+      ) {
+        return rsvpGroupMeta.mutualLabel;
+      }
+      if (
+        group === 'bride' &&
+        rsvpGroupMeta.brideLabel !== 'Cô dâu' &&
+        (!rawSide || rawSide === 'Nhà Gái (Cô Dâu)')
+      ) {
+        return rsvpGroupMeta.brideLabel;
+      }
+      if (
+        group === 'groom' &&
+        rsvpGroupMeta.groomLabel !== 'Chú rể' &&
+        (!rawSide || rawSide === 'Nhà Trai (Chú Rể)')
+      ) {
+        return rsvpGroupMeta.groomLabel;
+      }
+      return rawSide || '—';
+    },
+    [rsvpOptionSources, rsvpGroupMeta]
+  );
 
   // ── RSVP Confirmations Filtering & Pagination ──
   const [rsvpFilter, setRsvpFilter] = useState('all');
@@ -1871,16 +2999,17 @@ export default function Admin() {
   const filteredRsvps = useMemo(() => {
     const q = rsvpSearch.trim().toLowerCase();
     return rsvps.filter((item) => {
-      if (rsvpFilter !== 'all' && resolveRsvpGuestGroup(item) !== rsvpFilter) {
+      if (rsvpFilter !== 'all' && resolveRsvpGuestGroup(item, rsvpOptionSources) !== rsvpFilter) {
         return false;
       }
       if (q) {
-        const hay = `${item.fullName || ''} ${item.side || ''} ${item.message || ''}`.toLowerCase();
+        const displaySide = formatRsvpDisplaySide(item);
+        const hay = `${item.fullName || ''} ${item.side || ''} ${displaySide} ${item.message || ''}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
-  }, [rsvps, rsvpFilter, rsvpSearch]);
+  }, [rsvps, rsvpFilter, rsvpSearch, rsvpOptionSources, formatRsvpDisplaySide]);
 
   const totalRsvpPages = Math.max(1, Math.ceil(filteredRsvps.length / rsvpPageSize));
   const safeRsvpPage = Math.min(rsvpPage, totalRsvpPages);
@@ -1899,31 +3028,45 @@ export default function Admin() {
     [invitations]
   );
   const brideRsvpCount = useMemo(
-    () => rsvps.filter((x) => resolveRsvpGuestGroup(x) === 'bride').length,
-    [rsvps]
+    () => rsvps.filter((x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === 'bride').length,
+    [rsvps, rsvpOptionSources]
   );
   const groomRsvpCount = useMemo(
-    () => rsvps.filter((x) => resolveRsvpGuestGroup(x) === 'groom').length,
-    [rsvps]
+    () => rsvps.filter((x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === 'groom').length,
+    [rsvps, rsvpOptionSources]
   );
   const mutualRsvpCount = useMemo(
-    () => rsvps.filter((x) => resolveRsvpGuestGroup(x) === 'mutual').length,
-    [rsvps]
+    () => rsvps.filter((x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === 'mutual').length,
+    [rsvps, rsvpOptionSources]
+  );
+  const countAttendingGuests = (list) =>
+    list.reduce((sum, x) => sum + (x.attendance === false ? 0 : Number(x.guestCount) || 1), 0);
+  const totalAttendingPeople = useMemo(() => countAttendingGuests(rsvps), [rsvps]);
+  const brideAttendingPeople = useMemo(
+    () =>
+      countAttendingGuests(
+        rsvps.filter((x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === 'bride')
+      ),
+    [rsvps, rsvpOptionSources]
+  );
+  const groomAttendingPeople = useMemo(
+    () =>
+      countAttendingGuests(
+        rsvps.filter((x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === 'groom')
+      ),
+    [rsvps, rsvpOptionSources]
+  );
+  const mutualAttendingPeople = useMemo(
+    () =>
+      countAttendingGuests(
+        rsvps.filter((x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === 'mutual')
+      ),
+    [rsvps, rsvpOptionSources]
   );
 
   const lastUpdatedLabel = useMemo(() => {
     if (!settings?.updatedAt) return 'Mặc định gốc';
-    try {
-      return new Date(settings.updatedAt).toLocaleString('vi-VN', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return 'Vừa xong';
-    }
+    return formatAdminDateTime(settings.updatedAt) || 'Vừa xong';
   }, [settings?.updatedAt]);
 
   // ── Handlers for Draft Updates & Persistence ──
@@ -1941,8 +3084,60 @@ export default function Admin() {
   };
 
   const UNIVERSAL_SIDE_FIELDS = useMemo(
-    () => new Set(['dateShort', 'isoDate', 'phone', 'dob', 'googleMapsUrl', 'embedMapUrl']),
+    () =>
+      new Set([
+        'dateShort',
+        'isoDate',
+        'phone',
+        'dob',
+        'googleMapsUrl',
+        'embedMapUrl',
+        'rsvpGuestCountEnabled',
+        'rsvpGuestCountMax',
+        'rsvpLockAt',
+        'rsvpLockMode',
+      ]),
     []
+  );
+
+  const formatLockScheduleDisplay = useCallback((rawLockAt) => {
+    const ms = parseVietnamLockTimestampMs(rawLockAt);
+    if (!Number.isFinite(ms)) return 'Chưa đặt ngày khóa';
+    const vn = new Date(ms + 7 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())} — ${pad(vn.getUTCDate())}/${pad(
+      vn.getUTCMonth() + 1
+    )}/${vn.getUTCFullYear()}`;
+  }, []);
+
+  const updateSideLockDate = useCallback((sideKey, nextLockAt, forceAutoIfLocked = false) => {
+    setDraft((prev) => {
+      const sidePrev = prev?.[sideKey] || {};
+      const nextMode =
+        forceAutoIfLocked && sidePrev.rsvpLockMode === 'locked'
+          ? 'auto'
+          : sidePrev.rsvpLockMode || 'auto';
+      return {
+        ...prev,
+        [sideKey]: {
+          ...sidePrev,
+          rsvpLockAt: nextLockAt,
+          rsvpLockMode: nextMode,
+        },
+      };
+    });
+  }, []);
+
+  const extendSideRsvpLockDays = useCallback(
+    (sideKey, daysToAdd) => {
+      const sidePrev = draft?.[sideKey] || {};
+      const currentMs = parseVietnamLockTimestampMs(sidePrev.rsvpLockAt);
+      const nowMs = Date.now();
+      const anchorMs = Number.isFinite(currentMs) && currentMs > nowMs ? currentMs : nowMs;
+      const nextLocal = formatVietnamLockDateTimeLocal(anchorMs + daysToAdd * 86400 * 1000);
+      updateSideLockDate(sideKey, nextLocal, true);
+    },
+    [draft, updateSideLockDate]
   );
 
   const updateSideField = (sideKey, field, value, lang = sidePreviewLang) => {
@@ -2316,19 +3511,174 @@ export default function Admin() {
     }, `✓ Đã cập nhật ${label} thành công!`);
   };
 
-  const handleResetAllSettings = async () => {
-    if (!window.confirm('Khôi phục toàn bộ nội dung thiệp Cô dâu, Chú rể, Footer và Nhạc nền về mặc định ban đầu?')) return;
-    await persistCms(async () => {
-      const revision = await resolveDraftRevision();
-      try {
-        updateSavedDraft(await resetCmsSettings(revision));
-      } catch (error) {
-        if (error?.response?.status !== 409) throw error;
-        const latest = await syncCmsSettings(true);
-        updateSavedDraft(await resetCmsSettings(latest.revision ?? 0));
+  const [pinConfirmDialog, setPinConfirmDialog] = useState(null);
+  const [pinInputValue, setPinInputValue] = useState('');
+  const [pinDialogError, setPinDialogError] = useState('');
+  const [pinVerifying, setPinVerifying] = useState(false);
+  const pinInputRef = useRef(null);
+
+  const openPinDeleteDialog = useCallback(
+    ({ title, description, confirmLabel = 'Xác nhận xóa', onConfirm }) => {
+      setPinInputValue('');
+      setPinDialogError('');
+      setPinVerifying(false);
+      setPinConfirmDialog({ title, description, confirmLabel, onConfirm });
+    },
+    []
+  );
+
+  const closePinDeleteDialog = useCallback(() => {
+    if (pinVerifying) return;
+    setPinConfirmDialog(null);
+    setPinInputValue('');
+    setPinDialogError('');
+  }, [pinVerifying]);
+
+  useEffect(() => {
+    if (!pinConfirmDialog) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      pinInputRef.current?.focus();
+    }, 30);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !pinVerifying) {
+        setPinConfirmDialog(null);
+        setPinInputValue('');
+        setPinDialogError('');
       }
-      setPreviewKey((k) => k + 1);
-    }, 'Đã khôi phục cấu hình mặc định!');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pinConfirmDialog, pinVerifying]);
+
+  const handleConfirmPinDelete = async (e) => {
+    e.preventDefault();
+    if (!pinConfirmDialog || pinVerifying) return;
+    const trimmedPin = pinInputValue.trim();
+    if (!trimmedPin) {
+      setPinDialogError('Vui lòng nhập mật mã Admin để xác nhận.');
+      pinInputRef.current?.focus();
+      return;
+    }
+
+    setPinVerifying(true);
+    setPinDialogError('');
+    try {
+      await verifyAdminPin(trimmedPin);
+      const callback = pinConfirmDialog.onConfirm;
+      setPinConfirmDialog(null);
+      setPinInputValue('');
+      await callback(trimmedPin);
+    } catch (err) {
+      setPinDialogError(err?.message || 'Mật mã Admin không đúng. Vui lòng thử lại.');
+      setPinInputValue('');
+      window.setTimeout(() => pinInputRef.current?.focus(), 20);
+    } finally {
+      setPinVerifying(false);
+    }
+  };
+
+  const deleteInvitations = async (action, pin) => {
+    setInvDeletePending(true);
+    try {
+      if (action.clearAll) {
+        await clearCreatedInvitations(action.side, pin);
+        setInvSelection((previous) => previous?.side === action.side ? null : previous);
+        showToast(`✓ Đã xóa danh sách thiệp của ${action.sideLabel}!`);
+      } else {
+        await deleteSelectedInvitations(action.side, action.ids, pin);
+        setInvSelection((previous) => {
+          if (previous?.side !== action.side) return previous;
+          const ids = new Set(previous.ids);
+          for (const id of action.ids) ids.delete(id);
+          return { side: action.side, ids };
+        });
+        showToast(
+          action.guestName
+            ? `✓ Đã xóa thiệp mời của ${action.guestName}!`
+            : `✓ Đã xóa ${action.ids.length} thiệp đã chọn!`
+        );
+      }
+    } finally {
+      setInvDeletePending(false);
+    }
+  };
+
+  const requestInvitationDelete = ({ ids = [], guestName = '', clearAll = false }) => {
+    if (clearAll && !isSuperAdmin) return;
+    if (invDeletePending || (!clearAll && ids.length === 0)) return;
+    const sideLabel = guestCardSide === 'groom' ? 'Khách Chú rể' : 'Khách Cô dâu';
+    const title = clearAll ? 'Xác nhận xóa danh sách thiệp' : 'Xác nhận xóa thiệp mời';
+    const description = clearAll
+      ? `Bạn muốn xóa toàn bộ danh sách thiệp đã tạo của ${sideLabel} (${sideInvitations.length} thiệp)?`
+      : guestName
+        ? `Bạn muốn xóa thiệp mời của “${guestName}”?`
+        : `Bạn muốn xóa ${ids.length} thiệp đã chọn của ${sideLabel}?`;
+    const action = {
+      type: 'delete', side: guestCardSide, ids, guestName, clearAll, sideLabel,
+      title, description, confirmLabel: 'Xác nhận xóa',
+    };
+
+    if (isSuperAdmin) {
+      openPinDeleteDialog({
+        title,
+        description: `${description} Nhập mật mã Admin cấp cao để xác nhận xóa.`,
+        confirmLabel: action.confirmLabel,
+        onConfirm: async (pin) => {
+          try {
+            await deleteInvitations(action, pin);
+          } catch (err) {
+            showToast(err?.response?.data?.message || 'Chưa thể xóa thiệp mời. Vui lòng thử lại.');
+          }
+        },
+      });
+    } else if (!clearAll) {
+      setInvAction(action);
+    }
+  };
+
+  const confirmInvitationAction = async (details) => {
+    if (invAction.type === 'delete') {
+      await deleteInvitations(invAction);
+      return;
+    }
+    await updateCreatedInvitation(invAction.invitation.id, invAction.side, details);
+    showToast('✓ Đã cập nhật thông tin thiệp mời!');
+  };
+
+  const handleLogoutAdmin = () => {
+    if (
+      isDirty &&
+      !window.confirm('Bạn có thay đổi chưa lưu. Bạn vẫn muốn đăng xuất khỏi trang Admin?')
+    ) {
+      return;
+    }
+    setSidebarOpen(false);
+    void logoutAdmin();
+  };
+
+  const handleResetAllSettings = () => {
+    openPinDeleteDialog({
+      title: 'Xác nhận khôi phục mặc định',
+      description:
+        'Thao tác này sẽ xóa các tùy chỉnh hiện tại và đưa toàn bộ nội dung thiệp Cô dâu, Chú rể, Footer và Nhạc nền về mặc định ban đầu. Vui lòng nhập mật mã Admin để xác nhận.',
+      confirmLabel: 'Xác nhận khôi phục',
+      onConfirm: async () => {
+        await persistCms(async () => {
+          const revision = await resolveDraftRevision();
+          try {
+            updateSavedDraft(await resetCmsSettings(revision));
+          } catch (error) {
+            if (error?.response?.status !== 409) throw error;
+            const latest = await syncCmsSettings(true);
+            updateSavedDraft(await resetCmsSettings(latest.revision ?? 0));
+          }
+          setPreviewKey((k) => k + 1);
+        }, 'Đã khôi phục cấu hình mặc định!');
+      },
+    });
   };
 
   const loadLegacyDraft = () => {
@@ -2387,6 +3737,10 @@ export default function Admin() {
       title: 'Xác nhận tham dự (RSVP)',
       badge: `${rsvps.length} lượt xác nhận`,
     },
+    'super-admin': {
+      title: 'Quản trị cấp cao',
+      badge: `${adminAccounts.length || 1} tài khoản • Ẩn/Hiện Section`,
+    },
   }[activeTab] || { title: 'Quản trị thiệp cưới', badge: '' };
 
   const isStudioTab = activeTab === 'bride' || activeTab === 'groom';
@@ -2412,6 +3766,7 @@ export default function Admin() {
     const sideIframeSrc = `${livePath}?preview=1${
       sidePreviewLang !== 'vi' ? `&lang=${sidePreviewLang}` : ''
     }`;
+    const sideLockEval = evaluateSideRsvpLock(sideBase);
 
     return (
       <div
@@ -2740,7 +4095,19 @@ export default function Admin() {
                         type="button"
                         className={styles.iconDangerBtn}
                         title="Xoá mốc giờ này"
-                        onClick={() => removeScheduleItem(sideKey, idx)}
+                        onClick={() =>
+                          openPinDeleteDialog({
+                            title: 'Xác nhận xóa mốc lịch trình',
+                            description: `Bạn có chắc chắn muốn xóa Mốc #${idx + 1}${
+                              item.title ? ` (${item.title})` : ''
+                            } khỏi lịch trình ${isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'} không? Nhập mật mã Admin để xác nhận.`,
+                            confirmLabel: 'Xác nhận xóa',
+                            onConfirm: async () => {
+                              removeScheduleItem(sideKey, idx);
+                              showToast('✓ Đã xoá mốc lịch trình (bấm Lưu để cập nhật)!');
+                            },
+                          })
+                        }
                       >
                         <Trash2 size={13} />
                       </button>
@@ -2820,10 +4187,11 @@ export default function Admin() {
               </div>
 
               <div className={styles.fieldGroup}>
-                <label>Dòng khu vực in hoa (dưới tiêu đề Địa Điểm)</label>
+                <label>Dòng khu vực in hoa (dưới tiêu đề Địa Điểm — nhấn Enter để ngắt thành từng dòng)</label>
                 <textarea
-                  rows={2}
+                  rows={3}
                   className={styles.textareaInput}
+                  placeholder="Nhấn Enter để ngắt thành từng dòng riêng biệt..."
                   value={sideObj.regionCaps || ''}
                   onChange={(e) => updateSideField(sideKey, 'regionCaps', e.target.value)}
                 />
@@ -2899,6 +4267,157 @@ export default function Admin() {
                 />
               </div>
 
+              {/* Independent Per-Side RSVP Lock Schedule, Unlock / Extend & Post-Lock Thank You */}
+              <div className={styles.rsvpLockBlock}>
+                <div className={styles.rsvpLockTopRow}>
+                  <div>
+                    <h4 className={styles.rsvpOptionsTitle}>
+                      Khóa ô nhập lời chúc &amp; Trình chiếu lời chúc (
+                      {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'})
+                    </h4>
+                    <p className={styles.rsvpOptionsHint}>
+                      Hoạt động độc lập riêng cho {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'} — không ảnh hưởng ngày khóa của {isGroom ? 'Thiệp Cô dâu' : 'Thiệp Chú rể'}.
+                    </p>
+                  </div>
+                  <span
+                    className={`${styles.rsvpLockBadge} ${
+                      sideLockEval.isLocked
+                        ? styles.rsvpLockBadgeClosed
+                        : styles.rsvpLockBadgeOpen
+                    }`}
+                  >
+                    {sideLockEval.isLocked ? <LockKeyhole size={12} /> : <Unlock size={12} />}
+                    <span>
+                      {sideLockEval.isLocked
+                        ? 'Đã khóa (Hiện lời chúc)'
+                        : 'Đang mở nhận lời chúc'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className={styles.rsvpLockModeRow}>
+                  <button
+                    type="button"
+                    className={`${styles.rsvpLockModeBtn} ${
+                      sideLockEval.lockMode === 'auto' ? styles.rsvpLockModeActive : ''
+                    }`}
+                    onClick={() => updateSideField(sideKey, 'rsvpLockMode', 'auto')}
+                  >
+                    <Clock size={13} />
+                    <span>Tự động theo ngày hẹn</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.rsvpLockModeBtn} ${
+                      sideLockEval.lockMode === 'unlocked' ? styles.rsvpLockModeActiveOpen : ''
+                    }`}
+                    onClick={() => updateSideField(sideKey, 'rsvpLockMode', 'unlocked')}
+                  >
+                    <Unlock size={13} />
+                    <span>Mở khóa (Cho gửi tiếp)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.rsvpLockModeBtn} ${
+                      sideLockEval.lockMode === 'locked' ? styles.rsvpLockModeActiveClosed : ''
+                    }`}
+                    onClick={() => updateSideField(sideKey, 'rsvpLockMode', 'locked')}
+                  >
+                    <LockKeyhole size={13} />
+                    <span>Khóa ngay (Hiện lời chúc)</span>
+                  </button>
+                </div>
+
+                <div className={styles.rsvpLockDateGrid}>
+                  <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                    <label>
+                      Ngày &amp; giờ dự định khóa ({isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'})
+                    </label>
+                    <input
+                      type="datetime-local"
+                      className={styles.textInput}
+                      value={sideBase.rsvpLockAt || ''}
+                      onChange={(e) => updateSideLockDate(sideKey, e.target.value, false)}
+                    />
+                    <span className={styles.rsvpLockScheduleMeta}>
+                      Lịch khóa hiện tại:{' '}
+                      <strong>{formatLockScheduleDisplay(sideBase.rsvpLockAt)}</strong>
+                      {' · Hoạt động độc lập với dòng lời nhắc hiển thị cho khách.'}
+                    </span>
+                    {sideLockEval.lockMode === 'locked' && (
+                      <span className={styles.rsvpLockOverrideHint}>
+                        Đang bật chế độ <strong>Khóa ngay</strong> (bỏ qua ngày hẹn). Chọn{' '}
+                        <strong>Tự động theo ngày hẹn</strong> để khóa theo lịch này.
+                      </span>
+                    )}
+                    {sideLockEval.lockMode === 'unlocked' && (
+                      <span className={styles.rsvpLockOverrideHint}>
+                        Đang bật chế độ <strong>Mở khóa thủ công</strong> (không tự khóa theo ngày hẹn).
+                      </span>
+                    )}
+                  </div>
+
+                  <div className={styles.rsvpExtendWrap}>
+                    <span className={styles.rsvpExtendLabel}>Kéo dài hạn nhanh:</span>
+                    <div className={styles.rsvpExtendBtns}>
+                      {[1, 3, 7, 14].map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          className={styles.btnSmallOutline}
+                          onClick={() => {
+                            extendSideRsvpLockDays(sideKey, days);
+                            showToast(
+                              `✓ Đã kéo dài hạn thêm ${days} ngày cho ${
+                                isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'
+                              } (bấm Lưu để áp dụng)!`
+                            );
+                          }}
+                        >
+                          +{days} ngày
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className={styles.rsvpThankYouEditBox}>
+                  <div className={styles.fieldGroup}>
+                    <label>
+                      Tiêu đề chữ Cảm ơn phía trên khi đã khóa ({sidePreviewLang.toUpperCase()})
+                    </label>
+                    <input
+                      type="text"
+                      className={styles.textInput}
+                      placeholder="Lời Cảm Ơn"
+                      value={sideObj.rsvpThankYouTitle || ''}
+                      onChange={(e) =>
+                        updateSideField(sideKey, 'rsvpThankYouTitle', e.target.value)
+                      }
+                    />
+                  </div>
+                  <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                    <label>
+                      Lời cảm ơn từ cả 2 Cô dâu &amp; Chú rể ({sidePreviewLang.toUpperCase()})
+                    </label>
+                    <textarea
+                      rows={3}
+                      className={styles.textareaInput}
+                      placeholder="Từ tận đáy lòng, Cô dâu & Chú rể xin gửi lời cảm ơn chân thành nhất..."
+                      value={sideObj.rsvpThankYouMessage || ''}
+                      onChange={(e) =>
+                        updateSideField(sideKey, 'rsvpThankYouMessage', e.target.value)
+                      }
+                    />
+                    <span className={styles.rsvpLockPrivacyNote}>
+                      {isGroom
+                        ? 'Sau khi khóa, Thiệp Chú rể hiển thị lời cảm ơn từ cả 2 vợ chồng ở trên, bên dưới trình chiếu lời chúc của khách phía Chú rể và khách chung (chỉ hiện Khách của ai & Lời chúc, ẩn tên riêng khách mời).'
+                        : 'Sau khi khóa, Thiệp Cô dâu hiển thị lời cảm ơn từ cả 2 vợ chồng ở trên, bên dưới trình chiếu lời chúc của khách phía Cô dâu và khách chung (chỉ hiện Khách của ai & Lời chúc, ẩn tên riêng khách mời).'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* Per-Side Customizable "Bạn là khách của ai?" Options */}
               <div className={styles.rsvpOptionsBlock}>
                 <div className={styles.rsvpOptionsHeader}>
@@ -2907,7 +4426,7 @@ export default function Admin() {
                       Tùy chỉnh mục &ldquo;Bạn là khách của ai?&rdquo; ({sidePreviewLang.toUpperCase()})
                     </h4>
                     <p className={styles.rsvpOptionsHint}>
-                      Bật/tắt hoặc sửa tên từng lựa chọn riêng cho {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}. Khi khách chọn <strong>Bạn chung</strong>, xác nhận được lưu riêng (không gửi sang Make).
+                      Bật/tắt hoặc sửa tên từng lựa chọn riêng cho {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}. Tên nhóm sau khi lưu sẽ tự động đồng bộ sang mục Xác nhận tham dự.
                     </p>
                   </div>
                   <div className={styles.rsvpOptionsActions}>
@@ -2923,7 +4442,19 @@ export default function Admin() {
                       type="button"
                       className={styles.btnSmallOutline}
                       title="Khôi phục 3 lựa chọn mặc định"
-                      onClick={() => resetRsvpSideOptions(sideKey)}
+                      onClick={() =>
+                        openPinDeleteDialog({
+                          title: 'Xác nhận khôi phục lựa chọn mặc định',
+                          description: `Đặt lại danh sách lựa chọn nhóm khách mời của ${
+                            isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'
+                          } về 3 mục mặc định ban đầu? Nhập mật mã Admin để xác nhận.`,
+                          confirmLabel: 'Xác nhận đặt lại',
+                          onConfirm: async () => {
+                            resetRsvpSideOptions(sideKey);
+                            showToast('✓ Đã đặt lại 3 lựa chọn mặc định (bấm Lưu để cập nhật)!');
+                          },
+                        })
+                      }
                     >
                       <RotateCcw size={12} />
                       <span>Mặc định</span>
@@ -2972,16 +4503,28 @@ export default function Admin() {
                         {isDbOnlyMutual && (
                           <span
                             className={styles.rsvpOptionDbBadge}
-                            title="Khách chọn mục này sẽ được lưu riêng trên hệ thống, không gửi qua Make.com"
+                            title="Nhóm khách chung của hai bên"
                           >
-                            Không gửi Make
+                            Nhóm chung
                           </span>
                         )}
                         <button
                           type="button"
                           className={styles.iconDangerBtn}
                           title="Xoá lựa chọn này"
-                          onClick={() => removeRsvpSideOption(sideKey, opt.id)}
+                          onClick={() =>
+                            openPinDeleteDialog({
+                              title: 'Xác nhận xóa lựa chọn nhóm khách',
+                              description: `Bạn có chắc chắn muốn xóa lựa chọn "${
+                                labelValue || opt.id
+                              }" khỏi mục Bạn là khách của ai? Nhập mật mã Admin để xác nhận.`,
+                              confirmLabel: 'Xác nhận xóa',
+                              onConfirm: async () => {
+                                removeRsvpSideOption(sideKey, opt.id);
+                                showToast('✓ Đã xoá lựa chọn nhóm khách (bấm Lưu để cập nhật)!');
+                              },
+                            })
+                          }
                         >
                           <Trash2 size={13} />
                         </button>
@@ -2989,6 +4532,99 @@ export default function Admin() {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Per-Side Customizable "Số người tham dự" Settings */}
+              <div className={styles.rsvpOptionsBlock} style={{ marginTop: 14 }}>
+                <div className={styles.rsvpOptionsHeader}>
+                  <div>
+                    <h4 className={styles.rsvpOptionsTitle}>
+                      Tùy chỉnh mục &ldquo;Số người tham dự&rdquo; ({sidePreviewLang.toUpperCase()})
+                    </h4>
+                    <p className={styles.rsvpOptionsHint}>
+                      Bật/tắt, chỉnh số người tối đa (1–10) hoặc sửa chữ hiển thị riêng cho{' '}
+                      {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}.
+                    </p>
+                  </div>
+                  <label className={styles.rsvpOptionCheckLabel}>
+                    <input
+                      type="checkbox"
+                      checked={draft?.[sideKey]?.rsvpGuestCountEnabled !== false}
+                      onChange={(e) =>
+                        updateSideField(sideKey, 'rsvpGuestCountEnabled', e.target.checked)
+                      }
+                    />
+                    <span>
+                      {draft?.[sideKey]?.rsvpGuestCountEnabled !== false ? 'Hiện' : 'Ẩn'}
+                    </span>
+                  </label>
+                </div>
+
+                {draft?.[sideKey]?.rsvpGuestCountEnabled !== false && (
+                  <div className={styles.fieldGrid2} style={{ marginTop: 10 }}>
+                    <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                      <label>
+                        Tiêu đề mục ({sidePreviewLang.toUpperCase()})
+                      </label>
+                      <input
+                        type="text"
+                        className={styles.textInput}
+                        placeholder={
+                          sidePreviewLang === 'en'
+                            ? 'Number of Guests *'
+                            : sidePreviewLang === 'zh'
+                              ? '出席人数 *'
+                              : 'Số người tham dự *'
+                        }
+                        value={sideObj.rsvpGuestCountLabel || ''}
+                        onChange={(e) =>
+                          updateSideField(sideKey, 'rsvpGuestCountLabel', e.target.value)
+                        }
+                      />
+                    </div>
+                    <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                      <label>Số người tối đa trong danh sách</label>
+                      <select
+                        className={styles.textInput}
+                        value={String(Number(draft?.[sideKey]?.rsvpGuestCountMax) || 4)}
+                        onChange={(e) =>
+                          updateSideField(sideKey, 'rsvpGuestCountMax', Number(e.target.value))
+                        }
+                      >
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                          <option key={n} value={String(n)}>
+                            {n >= 4
+                              ? `1 – ${n}+ người (${n} người trở lên)`
+                              : `Tối đa ${n} người (1 – ${n})`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div
+                      className={styles.fieldGroup}
+                      style={{ marginBottom: 0, gridColumn: '1 / -1' }}
+                    >
+                      <label>
+                        Dòng gợi ý trong ô chọn ({sidePreviewLang.toUpperCase()})
+                      </label>
+                      <input
+                        type="text"
+                        className={styles.textInput}
+                        placeholder={
+                          sidePreviewLang === 'en'
+                            ? '-- Select number of guests --'
+                            : sidePreviewLang === 'zh'
+                              ? '-- 请选择出席人数 --'
+                              : '-- Chọn số người tham dự --'
+                        }
+                        value={sideObj.rsvpGuestCountPlaceholder || ''}
+                        onChange={(e) =>
+                          updateSideField(sideKey, 'rsvpGuestCountPlaceholder', e.target.value)
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className={styles.panelFooterRight} style={{ marginTop: 12 }}>
@@ -3218,7 +4854,31 @@ export default function Admin() {
               </button>
             );
           })}
+
+          {isSuperAdmin && (
+            <button
+              type="button"
+              className={`${styles.navItem} ${styles.navItemSuper} ${
+                activeTab === 'super-admin' ? styles.navItemActive : ''
+              }`}
+              onClick={() => switchTab('super-admin')}
+            >
+              <ShieldCheck size={17} className={styles.navIcon} />
+              <span>Quản trị cấp cao</span>
+            </button>
+          )}
         </nav>
+
+        <div className={styles.sidebarFooter}>
+          <button
+            type="button"
+            className={`${styles.navItem} ${styles.navLogoutBtn}`}
+            onClick={handleLogoutAdmin}
+          >
+            <LogOut size={17} className={styles.navIcon} />
+            <span>Đăng xuất</span>
+          </button>
+        </div>
 
         {/* Compact Botanical Ginkgo Artwork */}
         <div className={styles.sidebarBotanical} aria-hidden="true">
@@ -3368,6 +5028,18 @@ export default function Admin() {
                     <span className={styles.hideOnMobile}>hình ảnh</span>
                   </button>
                 )}
+                {activeTab === 'super-admin' && isSuperAdmin && (
+                  <button
+                    type="button"
+                    className={styles.btnHeaderSave}
+                    disabled={savingSettings}
+                    onClick={() => handleSaveSettings('hiển thị giao diện Section')}
+                  >
+                    <Save size={14} />
+                    <span>Lưu</span>
+                    <span className={styles.hideOnMobile}>hiển thị</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -3392,9 +5064,26 @@ export default function Admin() {
             </button>
 
             <div className={styles.adminProfile}>
-              <div className={styles.adminAvatar}>HH</div>
+              <div
+                className={`${styles.adminAvatar} ${
+                  isSuperAdmin ? styles.adminAvatarSuper : ''
+                }`}
+              >
+                {extractProfileInitials(
+                  currentAdmin?.displayName,
+                  isSuperAdmin ? 'HH' : 'AD'
+                )}
+              </div>
               <div className={styles.adminMeta}>
-                <strong>Hoàng Huynh</strong>
+                <strong>
+                  {currentAdmin?.displayName || (isSuperAdmin ? 'Hoàng Huynh' : 'Admin')}
+                  {isSuperAdmin && (
+                    <span className={styles.superAdminPill}>
+                      <Crown size={10} />
+                      Cấp Cao
+                    </span>
+                  )}
+                </strong>
               </div>
             </div>
           </div>
@@ -3638,16 +5327,22 @@ export default function Admin() {
                       />
                     </div>
 
-                    <div className={styles.panelFooterBetween}>
-                      <button
-                        type="button"
-                        className={styles.btnGhostDanger}
-                        disabled={savingSettings}
-                        onClick={handleResetAllSettings}
-                      >
-                        <RotateCcw size={14} />
-                        <span>Khôi phục mặc định</span>
-                      </button>
+                    <div
+                      className={
+                        isSuperAdmin ? styles.panelFooterBetween : styles.panelFooterRight
+                      }
+                    >
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          className={styles.btnGhostDanger}
+                          disabled={savingSettings}
+                          onClick={handleResetAllSettings}
+                        >
+                          <RotateCcw size={14} />
+                          <span>Khôi phục mặc định</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -4539,7 +6234,19 @@ export default function Admin() {
                                 type="button"
                                 className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
                                 title="Xoá ảnh này khỏi Album"
-                                onClick={() => removeGalleryPhoto(photo.id)}
+                                onClick={() =>
+                                  openPinDeleteDialog({
+                                    title: 'Xác nhận xóa ảnh khỏi Album',
+                                    description: `Bạn có chắc chắn muốn xóa ảnh "${
+                                      locTitle || `#${idx + 1}`
+                                    }" khỏi Album cưới không? Nhập mật mã Admin để xác nhận.`,
+                                    confirmLabel: 'Xác nhận xóa ảnh',
+                                    onConfirm: async () => {
+                                      removeGalleryPhoto(photo.id);
+                                      showToast('✓ Đã xoá ảnh khỏi Album (bấm Lưu hình ảnh để cập nhật)!');
+                                    },
+                                  })
+                                }
                               >
                                 <Trash2 size={13} />
                               </button>
@@ -4724,6 +6431,161 @@ export default function Admin() {
               </div>
 
               <div className={styles.panelCard}>
+                {isSuperAdmin && (
+                  <div className={styles.superMusicBar}>
+                    <div className={styles.superMusicBarMeta}>
+                      <strong>
+                        <Crown size={14} color="#d97706" />
+                        Quản lý kho nhạc (Admin cấp cao)
+                      </strong>
+                      <span>
+                        Bạn có toàn quyền thêm bản nhạc mới hoặc xóa bớt bản nhạc khỏi danh sách.
+                        {Array.isArray(settings?.music?.deletedTrackIds) &&
+                        settings.music.deletedTrackIds.length > 0
+                          ? ` Hiện đang ẩn/xóa ${settings.music.deletedTrackIds.length} bản nhạc mặc định.`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className={styles.rowActions}>
+                      {Array.isArray(settings?.music?.deletedTrackIds) &&
+                        settings.music.deletedTrackIds.length > 0 && (
+                          <button
+                            type="button"
+                            className={styles.btnOutline}
+                            disabled={savingSettings}
+                            onClick={handleRestoreDeletedBuiltInTracks}
+                          >
+                            <RotateCcw size={14} />
+                            <span>Khôi phục nhạc mặc định ({settings.music.deletedTrackIds.length})</span>
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className={styles.btnPrimary}
+                        onClick={() => setShowAddSongForm((v) => !v)}
+                      >
+                        {showAddSongForm ? <X size={14} /> : <Plus size={14} />}
+                        <span>{showAddSongForm ? 'Đóng biểu mẫu' : 'Thêm bản nhạc mới'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {isSuperAdmin && showAddSongForm && (
+                  <form className={styles.superMusicForm} onSubmit={handleAddCustomTrack}>
+                    <div className={styles.fieldGrid2}>
+                      <div className={styles.fieldGroup}>
+                        <label>Tên bài hát *</label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder="Ví dụ: A Thousand Years (Piano)"
+                          value={newSongTitle}
+                          onChange={(e) => setNewSongTitle(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className={styles.fieldGroup}>
+                        <label>Nghệ sĩ / Ca sĩ</label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder="Ví dụ: Christina Perri"
+                          value={newSongArtist}
+                          onChange={(e) => setNewSongArtist(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label>Đường dẫn âm thanh (.mp3 / .m4a / URL trực tiếp) *</label>
+                      <input
+                        type="text"
+                        className={styles.textInput}
+                        placeholder="/audio/ten-bai-hat.m4a hoặc https://example.com/song.mp3"
+                        value={newSongSrc}
+                        onChange={(e) => setNewSongSrc(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className={styles.fieldGrid3}>
+                      <div className={styles.fieldGroup}>
+                        <label>Phân loại danh mục</label>
+                        <select
+                          className={styles.textInput}
+                          value={newSongCategory}
+                          onChange={(e) => {
+                            const nextCat = e.target.value;
+                            setNewSongCategory(nextCat);
+                            const matchedCat = MUSIC_CATEGORY_OPTIONS.find((c) => c.id === nextCat);
+                            if (matchedCat) setNewSongCountry(matchedCat.country);
+                          }}
+                        >
+                          {MUSIC_CATEGORY_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className={styles.fieldGroup}>
+                        <label>Quốc gia / Thẻ hiển thị</label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder="Việt Nam, Âu - Mỹ..."
+                          value={newSongCountry}
+                          onChange={(e) => setNewSongCountry(e.target.value)}
+                        />
+                      </div>
+                      <div className={styles.fieldGroup}>
+                        <label>Thời lượng</label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder="1:06"
+                          value={newSongDuration}
+                          onChange={(e) => setNewSongDuration(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.panelFooterRight}>
+                      {newSongSrc.trim() && (
+                        <button
+                          type="button"
+                          className={styles.btnOutline}
+                          onClick={(e) =>
+                            handleTogglePreview(e, {
+                              id: '__new_song_preview__',
+                              title: newSongTitle || 'Bản nhạc mới',
+                              src: newSongSrc.trim(),
+                            })
+                          }
+                        >
+                          {previewSongId === '__new_song_preview__' ? (
+                            <Pause size={14} />
+                          ) : (
+                            <Play size={14} />
+                          )}
+                          <span>
+                            {previewSongId === '__new_song_preview__' ? 'Dừng nghe thử' : 'Nghe thử URL'}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className={styles.btnPrimary}
+                        disabled={savingSettings}
+                      >
+                        <Plus size={14} />
+                        <span>Lưu bản nhạc vào danh sách</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 <div className={styles.musicPickerTopRow} style={{ marginBottom: 8 }}>
                   <span className={styles.musicCountBadge}>
                     Hiển thị <strong>{filteredPlaylist.length}</strong> / {playlist.length} bài hát
@@ -4840,6 +6702,9 @@ export default function Admin() {
                                         <span className={styles.mobilePlayingInline}>🔊 </span>
                                       )}
                                       {song.title}
+                                      {song.isCustom && (
+                                        <span className={styles.customTrackBadge}>Tùy chỉnh</span>
+                                      )}
                                     </strong>
                                     <span>{song.artist}</span>
                                   </div>
@@ -4894,6 +6759,25 @@ export default function Admin() {
                                     >
                                       🤵
                                     </button>
+                                    {isSuperAdmin && (
+                                      <button
+                                        type="button"
+                                        className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
+                                        title="Xóa bản nhạc này khỏi danh sách"
+                                        onClick={() =>
+                                          openPinDeleteDialog({
+                                            title: 'Xác nhận xóa bản nhạc',
+                                            description: `Bạn có chắc chắn muốn xóa bản nhạc "${song.title} — ${song.artist}" khỏi danh sách nhạc nền không? Nhập mật mã Admin cấp cao để xác nhận.`,
+                                            confirmLabel: 'Xác nhận xóa nhạc',
+                                            onConfirm: async () => {
+                                              await handleDeleteTrackConfirmed(song);
+                                            },
+                                          })
+                                        }
+                                      >
+                                        <Trash2 size={14} />
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -4967,11 +6851,11 @@ export default function Admin() {
               </div>
 
               <div className={styles.panelCard}>
-                {/* STEP 1 UP FRONT: Guest Name + Honorifics + Instant Link/QR Result (Zero Scrolling Needed!) */}
+                {/* STEP 1 UP FRONT: Guest Name (supports comma-separated batch) + Honorifics + Batch Controls */}
                 <div className={styles.fieldGroup}>
                   <label>
                     1. Nhập Tên Khách Mời {guestCardSide === 'groom' ? '(Nhà Trai)' : '(Nhà Gái)'}{' '}
-                    — nhấn Enter hoặc bấm Sao chép link để tạo thiệp ngay
+                    — ngăn cách bằng dấu phẩy &ldquo;,&rdquo; để tự động tách thành nhiều thiệp
                   </label>
                   <div className={styles.searchInputWrap}>
                     <UserPlus size={16} className={styles.searchIcon} />
@@ -4981,17 +6865,17 @@ export default function Admin() {
                       className={`${styles.textInputLarge} ${styles.guestNameInputWithIcon}`}
                       placeholder={
                         selectedLang === 'en'
-                          ? 'Ví dụ: Mr. David & Mrs. Sarah, Ms. Emily...'
+                          ? 'Ví dụ: Mr. David & Mrs. Sarah, Ms. Emily, Dr. John...'
                           : selectedLang === 'zh'
                             ? 'Ví dụ: 王伟先生, 亲爱的陈明, 李总阖家...'
-                            : 'Ví dụ: Anh Hoàng & Chị Lan, Bạn Minh, Gia đình Bác Hùng...'
+                            : 'Ví dụ: Anh Tí, Anh Tèo, Anh Minh, Anh Phong...'
                       }
                       value={guestName}
                       onChange={(e) => setGuestName(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && generatedUrl) {
+                        if (e.key === 'Enter' && generatedGuestCards.length > 0) {
                           e.preventDefault();
-                          void handleCreateAndCopyLink();
+                          void handleCreateAllGuestCards();
                         }
                       }}
                     />
@@ -5029,47 +6913,64 @@ export default function Admin() {
                       );
                     })}
                   </div>
-                </div>
 
-                {/* Instant Generated Link + QR Right Under Guest Name for 1-Click Creation */}
-                {generatedUrl ? (
-                  <div className={styles.generatedBox} style={{ marginBottom: 14 }}>
-                    <div className={styles.generatedLeft}>
-                      <span className={styles.generatedLabel}>
-                        ✨ Thiệp đã sẵn sàng ({guestCardSide === 'groom' ? '🤵 Khách Chú rể' : '👰 Khách Cô dâu'} •{' '}
-                        {activeLangObj.flag} {activeLangObj.name} • 🎵 {activeSong?.title}):
-                      </span>
-                      <div className={styles.generatedUrlText}>{generatedUrl}</div>
-                      <div className={styles.generatedActions}>
+                  {generatedGuestCards.length > 0 && (
+                    <div className={styles.batchActionBar}>
+                      <div className={styles.batchActionInfo}>
+                        <span className={styles.batchCountPill}>
+                          {generatedGuestCards.length > 1
+                            ? `Đã tách ${generatedGuestCards.length} thiệp mời`
+                            : '1 thiệp mời sẵn sàng'}
+                        </span>
+                      </div>
+                      <div className={styles.batchActionBtns}>
                         <button
                           type="button"
                           className={styles.btnPrimary}
-                          onClick={handleCreateAndCopyLink}
+                          disabled={creatingBatch || Boolean(batchQrProgress)}
+                          onClick={() => void handleCreateAllGuestCards()}
                         >
-                          <Copy size={15} />
-                          <span>Sao chép link mời (Tạo thiệp)</span>
+                          <UserPlus size={15} />
+                          <span>
+                            {creatingBatch
+                              ? 'Đang tạo thiệp…'
+                              : generatedGuestCards.length > 1
+                                ? `Tạo tất cả thiệp (${generatedGuestCards.length})`
+                                : 'Tạo thiệp'}
+                          </span>
                         </button>
+
                         <button
                           type="button"
                           className={styles.btnOutline}
-                          onClick={handleCopyMessage}
+                          disabled={creatingBatch || Boolean(batchQrProgress)}
+                          onClick={() => void handleDownloadAllQrs()}
                         >
-                          <Share2 size={14} />
-                          <span>Sao chép lời mời mẫu</span>
+                          <Download size={14} />
+                          <span>
+                            {batchQrProgress
+                              ? `Đang tải QR (${batchQrProgress.done}/${batchQrProgress.total})…`
+                              : generatedGuestCards.length > 1
+                                ? `Tải đồng loạt QR (${generatedGuestCards.length})`
+                                : 'Tải QR'}
+                          </span>
                         </button>
-                        <a
-                          href={generatedUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={styles.btnOutline}
-                          onClick={(e) => void handlePreviewNewGuestCard(e)}
-                        >
-                          <ExternalLink size={14} />
-                          <span>Mở xem thử</span>
-                        </a>
+
+                        {generatedGuestCards.length === 1 && (
+                          <button
+                            type="button"
+                            className={styles.btnOutline}
+                            onClick={() => void handleCopyMessage(generatedGuestCards[0])}
+                          >
+                            <Share2 size={14} />
+                            <span>Sao chép lời mời mẫu</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           className={styles.btnSmallOutline}
+                          disabled={creatingBatch || Boolean(batchQrProgress)}
                           onClick={() => {
                             setGuestName('');
                             guestInputRef.current?.focus();
@@ -5080,28 +6981,83 @@ export default function Admin() {
                         </button>
                       </div>
                     </div>
+                  )}
+                </div>
 
-                    <div className={styles.generatedQrBox} ref={qrRef}>
-                      <QRCodeCanvas
-                        value={generatedUrl}
-                        size={512}
-                        style={{ width: 98, height: 98 }}
-                        level="H"
-                        includeMargin={false}
-                      />
-                      <button
-                        type="button"
-                        className={styles.btnSmallOutline}
-                        onClick={() => void handleDownloadQr()}
-                      >
-                        <Download size={13} />
-                        <span>Tải QR</span>
-                      </button>
-                    </div>
+                {/* Individual Generated Cards Below (1 card per comma-separated guest) */}
+                {generatedGuestCards.length > 0 ? (
+                  <div className={styles.generatedCardsList} style={{ marginBottom: 14 }}>
+                    {generatedGuestCards.map((card) => {
+                      const isAlreadyCreated = syncedInvitationIdSet.has(String(card.id));
+                      return (
+                        <div key={card.key} className={styles.generatedBox}>
+                          <div className={styles.generatedLeft}>
+                            <div className={styles.generatedGuestHeader}>
+                              {generatedGuestCards.length > 1 && (
+                                <span className={styles.generatedGuestIndex}>
+                                  #{card.index + 1}
+                                </span>
+                              )}
+                              <strong className={styles.generatedGuestName}>
+                                {card.guestName}
+                              </strong>
+                              {isAlreadyCreated && (
+                                <span className={styles.statusActivePill}>✓ Đã tạo</span>
+                              )}
+                            </div>
+                            <span className={styles.generatedLabel}>
+                              ✨ Thiệp đã sẵn sàng (
+                              {guestCardSide === 'groom' ? '🤵 Khách Chú rể' : '👰 Khách Cô dâu'} •{' '}
+                              {activeLangObj.flag} {activeLangObj.name} • 🎵 {activeSong?.title}):
+                            </span>
+                            <div className={styles.generatedUrlText}>{card.url}</div>
+                            <div className={styles.generatedActions}>
+                              <button
+                                type="button"
+                                className={styles.btnPrimary}
+                                onClick={() => void handleCopySingleCardLink(card)}
+                              >
+                                <Copy size={14} />
+                                <span>Sao chép link</span>
+                              </button>
+                              <a
+                                href={card.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={styles.btnOutline}
+                                onClick={(e) => void handlePreviewSingleCard(e, card)}
+                              >
+                                <ExternalLink size={14} />
+                                <span>Mở xem thử</span>
+                              </a>
+                            </div>
+                          </div>
+
+                          <div
+                            className={styles.generatedQrBox}
+                            ref={(el) => {
+                              if (el) {
+                                cardQrRefs.current.set(card.id, el);
+                              } else {
+                                cardQrRefs.current.delete(card.id);
+                              }
+                            }}
+                          >
+                            <QRCodeCanvas
+                              value={card.url}
+                              size={512}
+                              style={{ width: 98, height: 98 }}
+                              level="H"
+                              includeMargin={false}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className={styles.emptyPrompt} style={{ marginBottom: 14, padding: '0.85rem' }}>
-                    Gõ tên khách mời vào ô số 1 ở trên — link thiệp online &amp; mã QR sẽ hiện ngay tại đây để bạn sao chép liền tay.
+                    Gõ tên một hoặc nhiều khách mời (ngăn cách bằng dấu phẩy &ldquo;,&rdquo;) vào ô số 1 ở trên — hệ thống sẽ tự động tách từng thiệp kèm link và mã QR ngay tại đây.
                   </div>
                 )}
 
@@ -5380,8 +7336,8 @@ export default function Admin() {
                       disabled={syncing}
                       onClick={() => {
                         setSyncing(true);
-                        void syncInvitations(true)
-                          .then(() => showToast('✓ Đã cập nhật danh sách thiệp mời mới nhất!'))
+                        void Promise.all([syncInvitations(true), syncRsvpConfirmations()])
+                          .then(() => showToast('✓ Đã cập nhật danh sách thiệp mời và trạng thái xác nhận!'))
                           .catch(() => showToast('Chưa thể làm mới danh sách thiệp. Vui lòng thử lại.'))
                           .finally(() => setSyncing(false));
                       }}
@@ -5395,14 +7351,15 @@ export default function Admin() {
                       className={styles.btnOutline}
                       disabled={filteredInvitations.length === 0}
                       onClick={() =>
-                        downloadCsv(
+                        downloadExcelFile(
                           guestCardSide === 'groom'
-                            ? 'danh-sach-thiep-khach-chu-re.csv'
-                            : 'danh-sach-thiep-khach-co-dau.csv',
+                            ? 'danh-sach-thiep-khach-chu-re.xlsx'
+                            : 'danh-sach-thiep-khach-co-dau.xlsx',
                           [
                             'STT',
                             'Tên khách mời',
-                            'Bên thiệp',
+                            'Trạng thái',
+                            'Lượt xem',
                             'Người mời',
                             'Ngôn ngữ',
                             'Nhạc nền',
@@ -5412,13 +7369,15 @@ export default function Admin() {
                           filteredInvitations.map((x, idx) => [
                             idx + 1,
                             x.guestName,
-                            guestCardSide === 'groom' ? 'Nhà Trai (24/01)' : 'Nhà Gái (17/01)',
+                            confirmedInvitationIds.has(x.id) ? 'Đã xác nhận' : '',
+                            Number(x.viewCount) || 0,
                             localizeInviterName(x.inviter, x.lang || 'vi', settings),
                             x.langLabel || x.lang,
                             `${x.songTitle || ''} - ${x.songArtist || ''}`,
-                            x.createdDisplay || x.createdAt,
+                            formatAdminDateTime(x),
                             x.url,
-                          ])
+                          ]),
+                          guestCardSide === 'groom' ? 'Thiep Chu Re' : 'Thiep Co Dau'
                         )
                       }
                     >
@@ -5426,29 +7385,66 @@ export default function Admin() {
                       <span>Xuất Excel ({guestCardSide === 'groom' ? 'Chú rể' : 'Cô dâu'})</span>
                     </button>
 
-                    {filteredInvitations.length > 0 && (
+                    {sideInvitations.length > 0 && (
                       <button
                         type="button"
                         className={styles.btnGhostDanger}
+                        disabled={invDeletePending || selectedInvIds.size === 0}
+                        title={
+                          selectedInvIds.size === 0
+                            ? 'Chọn 1 hoặc nhiều thiệp để xóa'
+                            : selectedInvIds.size === 1
+                              ? 'Xóa 1 thiệp đã chọn'
+                              : `Xóa cùng lúc ${selectedInvIds.size} thiệp đã chọn`
+                        }
                         onClick={() => {
-                          const sideLabel =
-                            guestCardSide === 'groom' ? 'Khách Chú rể' : 'Khách Cô dâu';
-                          if (window.confirm(`Xoá toàn bộ danh sách thiệp đã tạo của ${sideLabel}?`)) {
-                            void clearCreatedInvitations(guestCardSide)
-                              .then(() => showToast(`✓ Đã xoá danh sách thiệp của ${sideLabel}!`))
-                              .catch(() => showToast('Chưa thể xoá danh sách thiệp. Vui lòng thử lại.'));
+                          const ids = Array.from(selectedInvIds);
+                          if (ids.length === 1) {
+                            const matched = sideInvitations.find((inv) => inv.id === ids[0]);
+                            requestInvitationDelete({ ids, guestName: matched?.guestName || '' });
+                          } else {
+                            requestInvitationDelete({ ids });
                           }
                         }}
                       >
                         <Trash2 size={14} />
-                        <span>Xoá danh sách</span>
+                        <span>
+                          {invDeletePending
+                            ? 'Đang xóa…'
+                            : selectedInvIds.size > 0
+                              ? `Xóa (${selectedInvIds.size})`
+                              : 'Xóa'}
+                        </span>
+                      </button>
+                    )}
+
+                    {selectedInvIds.size > 0 && (
+                      <button
+                        type="button"
+                        className={styles.btnOutline}
+                        disabled={invDeletePending}
+                        onClick={() => setInvSelection(null)}
+                      >
+                        <span>Bỏ chọn</span>
+                      </button>
+                    )}
+
+                    {isSuperAdmin && sideInvitations.length > 0 && (
+                      <button
+                        type="button"
+                        className={styles.btnGhostDanger}
+                        disabled={invDeletePending}
+                        onClick={() => requestInvitationDelete({ clearAll: true })}
+                      >
+                        <Trash2 size={14} />
+                        <span>Xoá toàn bộ danh sách</span>
                       </button>
                     )}
                   </div>
                 </div>
 
                 <div className={styles.invSearchFilterRow}>
-                  <div className={styles.searchInputWrap} style={{ flex: 1 }}>
+                  <div className={styles.searchInputWrap}>
                     <Search size={15} className={styles.searchIcon} />
                     <input
                       type="text"
@@ -5476,6 +7472,20 @@ export default function Admin() {
                   </div>
 
                   <select
+                    className={`${styles.invFilterSelect} ${styles.invStatusSelect}`}
+                    value={invStatusFilter}
+                    aria-label="Lọc theo trạng thái"
+                    onChange={(e) => {
+                      setInvStatusFilter(e.target.value);
+                      setInvPage(1);
+                    }}
+                  >
+                    <option value="all">Trạng thái: Tất cả</option>
+                    <option value="confirmed">Đã xác nhận</option>
+                    <option value="unconfirmed">Chưa xác nhận</option>
+                  </select>
+
+                  <select
                     className={styles.invFilterSelect}
                     value={invInviterFilter}
                     aria-label="Lọc theo người mời"
@@ -5493,6 +7503,13 @@ export default function Admin() {
                   </select>
                 </div>
 
+                {pagedInvitations.length > 0 && (
+                  <label className={styles.invSelectPageMobile}>
+                    <InvitationPageCheckbox {...pageSelectionProps} />
+                    Chọn cả trang này
+                  </label>
+                )}
+
                 {pagedInvitations.length === 0 ? (
                   <div className={styles.emptyPrompt}>
                     {sideInvitations.length > 0
@@ -5505,22 +7522,50 @@ export default function Admin() {
                       <table className={styles.dataTable}>
                         <thead>
                           <tr>
-                            <th style={{ width: 52 }}>#</th>
+                            <th scope="col" className={styles.invSelectionCell}>
+                              <InvitationPageCheckbox {...pageSelectionProps} />
+                            </th>
+                            <th style={{ width: 52 }}>STT</th>
                             <th>Khách mời</th>
-                            <th>Bên thiệp</th>
+                            <th>Trạng thái</th>
+                            <th style={{ width: 92 }}>Lượt xem</th>
                             <th>Người mời</th>
                             <th>Ngôn ngữ</th>
                             <th>Nhạc nền</th>
                             <th>Tạo lúc</th>
-                            <th style={{ width: 156 }}>Thao tác</th>
+                            <th style={{ width: 184 }}>Thao tác</th>
                           </tr>
                         </thead>
                         <tbody>
                           {pagedInvitations.map((item, idx) => {
                             const rowNum = (safeInvPage - 1) * invPageSize + idx + 1;
+                            const isConfirmed = confirmedInvitationIds.has(item.id);
+                            const isSelected = selectedInvIds.has(item.id);
                             return (
-                              <tr key={item.id}>
-                                <td data-label="#">{rowNum}</td>
+                              <tr
+                                key={item.id}
+                                className={styles.invSelectableRow}
+                                data-selected={isSelected || undefined}
+                                onClick={(event) => {
+                                  if (invDeletePending || event.target.closest('a, button, input')) return;
+                                  const selection = window.getSelection();
+                                  if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) {
+                                    return;
+                                  }
+                                  changeInvitationSelection([item.id], !isSelected);
+                                }}
+                              >
+                                <td data-label="Chọn" className={styles.invSelectionCell}>
+                                  <input
+                                    type="checkbox"
+                                    className={styles.invSelectionCheckbox}
+                                    aria-label={`Chọn thiệp của ${item.guestName}`}
+                                    checked={isSelected}
+                                    disabled={invDeletePending}
+                                    onChange={(event) => changeInvitationSelection([item.id], event.target.checked)}
+                                  />
+                                </td>
+                                <td data-label="STT">{rowNum}</td>
                                 <td data-label="Khách mời">
                                   <strong>{item.guestName}</strong>
                                   {item.syncedToDb === false && (
@@ -5529,15 +7574,21 @@ export default function Admin() {
                                     </span>
                                   )}
                                 </td>
-                                <td data-label="Bên thiệp">
+                                <td data-label="Trạng thái" className={styles.invStatusCell}>
+                                  {isConfirmed && <span className={styles.statusActivePill}>Đã xác nhận</span>}
+                                </td>
+                                <td data-label="Lượt xem">
                                   <span
-                                    className={
-                                      item.side === 'groom'
-                                        ? styles.sideBadgeGroom
-                                        : styles.sideBadgeBride
+                                    className={styles.monoBadge}
+                                    title={
+                                      item.lastViewedAt
+                                        ? `Xem gần nhất: ${formatAdminDateTime(item.lastViewedAt)}`
+                                        : 'Chưa có lượt xem từ khách mời'
                                     }
+                                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                   >
-                                    {item.side === 'groom' ? '🤵 Nhà Trai' : '👰 Nhà Gái'}
+                                    <Eye size={12} />
+                                    <span>{Number(item.viewCount) || 0}</span>
                                   </span>
                                 </td>
                                 <td data-label="Người mời">
@@ -5552,7 +7603,7 @@ export default function Admin() {
                                 <td data-label="Nhạc nền">
                                   <span className={styles.songTruncate}>{item.songTitle}</span>
                                 </td>
-                                <td data-label="Tạo lúc">{item.createdDisplay || item.createdAt}</td>
+                                <td data-label="Tạo lúc">{formatAdminDateTime(item)}</td>
                                 <td data-label="Thao tác">
                                   <div className={styles.rowActions}>
                                     <button
@@ -5584,15 +7635,19 @@ export default function Admin() {
                                     </a>
                                     <button
                                       type="button"
-                                      className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
-                                      title="Xoá thiệp này"
-                                      onClick={() =>
-                                        void deleteCreatedInvitation(item.id)
-                                          .then(() => showToast('✓ Đã xoá thiệp mời!'))
-                                          .catch(() => showToast('Chưa thể xoá thiệp mời. Vui lòng thử lại.'))
-                                      }
+                                      className={styles.tableIconBtn}
+                                      title="Sửa thông tin thiệp"
+                                      aria-label={`Sửa thông tin thiệp của ${item.guestName}`}
+                                      disabled={invDeletePending}
+                                      onClick={() => setInvAction({
+                                        type: 'edit',
+                                        invitation: item,
+                                        side: guestCardSide,
+                                        title: 'Sửa thông tin thiệp',
+                                        confirmLabel: 'Lưu thay đổi',
+                                      })}
                                     >
-                                      <Trash2 size={14} />
+                                      <PenLine size={14} />
                                     </button>
                                   </div>
                                 </td>
@@ -5625,45 +7680,61 @@ export default function Admin() {
               ═══════════════════════════════════════════════════ */}
           {activeTab === 'rsvp' && (
             <div className={styles.sectionStack}>
+              {/* Dedicated Attending Headcount Row (by Guest Group: Total, Bride, Groom, Mutual) */}
               <div className={styles.kpiGrid}>
                 <div className={`${styles.kpiCard} ${styles.kpiWaveBlue}`}>
                   <div className={styles.kpiIconBox}>
-                    <MailCheck size={19} />
+                    <Users size={19} />
                   </div>
                   <div className={styles.kpiMeta}>
-                    <span className={styles.kpiLabel}>Tổng lượt xác nhận</span>
-                    <strong className={styles.kpiValue}>{rsvps.length}</strong>
+                    <span className={styles.kpiLabel}>Tổng số lượng khách tham dự</span>
+                    <strong className={styles.kpiValue}>
+                      {totalAttendingPeople}{' '}
+                      <span className={styles.kpiUnit}>người</span>
+                    </strong>
                   </div>
                 </div>
 
                 <div className={`${styles.kpiCard} ${styles.kpiWaveMint}`}>
                   <div className={styles.kpiIconBox}>
-                    <Heart size={19} />
+                    <Users size={19} />
                   </div>
                   <div className={styles.kpiMeta}>
-                    <span className={styles.kpiLabel}>Thiệp Cô dâu (17.01.2027)</span>
-                    <strong className={styles.kpiValue}>{brideRsvpCount}</strong>
+                    <span className={styles.kpiLabel}>
+                      Số lượng khách tham dự - {rsvpGroupMeta.brideLabel}
+                    </span>
+                    <strong className={styles.kpiValue}>
+                      {brideAttendingPeople}{' '}
+                      <span className={styles.kpiUnit}>người</span>
+                    </strong>
                   </div>
                 </div>
 
                 <div className={`${styles.kpiCard} ${styles.kpiWaveCyan}`}>
                   <div className={styles.kpiIconBox}>
-                    <UserCheck size={19} />
+                    <Users size={19} />
                   </div>
                   <div className={styles.kpiMeta}>
-                    <span className={styles.kpiLabel}>Thiệp Chú rể (24.01.2027)</span>
-                    <strong className={styles.kpiValue}>{groomRsvpCount}</strong>
+                    <span className={styles.kpiLabel}>
+                      Số lượng khách tham dự - {rsvpGroupMeta.groomLabel}
+                    </span>
+                    <strong className={styles.kpiValue}>
+                      {groomAttendingPeople}{' '}
+                      <span className={styles.kpiUnit}>người</span>
+                    </strong>
                   </div>
                 </div>
 
                 <div className={`${styles.kpiCard} ${styles.kpiWaveBlue}`}>
                   <div className={styles.kpiIconBox}>
-                    <Sparkles size={19} />
+                    <Users size={19} />
                   </div>
                   <div className={styles.kpiMeta}>
-                    <span className={styles.kpiLabel}>Bạn chung</span>
-                    <strong className={styles.kpiValue}>{mutualRsvpCount}</strong>
-                    <span className={styles.kpiSub}>Không gửi sang Make.com</span>
+                    <span className={styles.kpiLabel}>Số lượng khách chung</span>
+                    <strong className={styles.kpiValue}>
+                      {mutualAttendingPeople}{' '}
+                      <span className={styles.kpiUnit}>người</span>
+                    </strong>
                   </div>
                 </div>
               </div>
@@ -5675,7 +7746,7 @@ export default function Admin() {
                       Danh sách khách xác nhận tham dự ({filteredRsvps.length})
                     </h3>
                     <p className={styles.panelHint}>
-                      Phân loại riêng khách Cô dâu, khách Chú rể và Bạn chung của hai bên.
+                      Phân loại riêng {rsvpGroupMeta.brideLabel}, {rsvpGroupMeta.groomLabel} và {rsvpGroupMeta.mutualLabel}.
                     </p>
                   </div>
 
@@ -5699,7 +7770,7 @@ export default function Admin() {
                           setRsvpPage(1);
                         }}
                       >
-                        👰 Cô dâu ({brideRsvpCount})
+                        👰 {rsvpGroupMeta.brideLabel} ({brideRsvpCount})
                       </button>
                       <button
                         type="button"
@@ -5709,7 +7780,7 @@ export default function Admin() {
                           setRsvpPage(1);
                         }}
                       >
-                        🤵 Chú rể ({groomRsvpCount})
+                        🤵 {rsvpGroupMeta.groomLabel} ({groomRsvpCount})
                       </button>
                       <button
                         type="button"
@@ -5719,8 +7790,26 @@ export default function Admin() {
                           setRsvpPage(1);
                         }}
                       >
-                        🤝 Bạn chung ({mutualRsvpCount})
+                        🤝 {rsvpGroupMeta.mutualLabel} ({mutualRsvpCount})
                       </button>
+                      {rsvpGroupMeta.customGroups.map((cg) => {
+                        const cgCount = rsvps.filter(
+                          (x) => resolveRsvpGuestGroup(x, rsvpOptionSources) === cg.id
+                        ).length;
+                        return (
+                          <button
+                            key={cg.id}
+                            type="button"
+                            className={rsvpFilter === cg.id ? styles.segActive : ''}
+                            onClick={() => {
+                              setRsvpFilter(cg.id);
+                              setRsvpPage(1);
+                            }}
+                          >
+                            {cg.label} ({cgCount})
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <button
@@ -5738,21 +7827,22 @@ export default function Admin() {
                       className={styles.btnOutline}
                       disabled={filteredRsvps.length === 0}
                       onClick={() => {
-                        const csvFilename =
+                        const excelFilename =
                           rsvpFilter === 'bride'
-                            ? 'xac-nhan-tham-du-co-dau.csv'
+                            ? 'xac-nhan-tham-du-co-dau.xlsx'
                             : rsvpFilter === 'groom'
-                              ? 'xac-nhan-tham-du-chu-re.csv'
+                              ? 'xac-nhan-tham-du-chu-re.xlsx'
                               : rsvpFilter === 'mutual'
-                                ? 'xac-nhan-tham-du-ban-chung.csv'
-                                : 'danh-sach-xac-nhan-tham-du-tat-ca.csv';
-                        downloadCsv(
-                          csvFilename,
+                                ? 'xac-nhan-tham-du-nhom-chung.xlsx'
+                                : 'danh-sach-xac-nhan-tham-du-tat-ca.xlsx';
+                        downloadExcelFile(
+                          excelFilename,
                           [
                             'STT',
                             'Họ và tên khách',
                             'Thiệp xác nhận',
                             'Khách của',
+                            'Số người tham dự',
                             'Trạng thái',
                             'Lời chúc',
                             'Thời gian xác nhận',
@@ -5763,56 +7853,76 @@ export default function Admin() {
                             r.invitationType === 'groom'
                               ? 'Nhà Trai (24/01/2027)'
                               : 'Nhà Gái (17/01/2027)',
-                            r.side,
+                            formatRsvpDisplaySide(r),
+                            (Number(r.guestCount) || 1) >= 4
+                              ? `${Number(r.guestCount)}+ người`
+                              : `${Number(r.guestCount) || 1} người`,
                             r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự',
                             r.message,
-                            r.dateFormatted || r.submittedAt,
-                          ])
+                            formatAdminDateTime(r),
+                          ]),
+                          'Xac Nhan Tham Du'
                         );
                       }}
                     >
                       <FileSpreadsheet size={14} />
                       <span>
                         {rsvpFilter === 'bride'
-                          ? 'Xuất Excel (Cô dâu)'
+                          ? `Xuất Excel (${rsvpGroupMeta.brideLabel})`
                           : rsvpFilter === 'groom'
-                            ? 'Xuất Excel (Chú rể)'
+                            ? `Xuất Excel (${rsvpGroupMeta.groomLabel})`
                             : rsvpFilter === 'mutual'
-                              ? 'Xuất Excel (Bạn chung)'
-                              : 'Xuất Excel (Tất cả)'}
+                              ? `Xuất Excel (${rsvpGroupMeta.mutualLabel})`
+                              : rsvpFilter === 'all'
+                                ? 'Xuất Excel (Tất cả)'
+                                : `Xuất Excel (${
+                                    rsvpGroupMeta.customGroups.find((g) => g.id === rsvpFilter)?.label ||
+                                    'Nhóm chọn'
+                                  })`}
                       </span>
                     </button>
 
-                    {filteredRsvps.length > 0 && (
+                    {isSuperAdmin && filteredRsvps.length > 0 && (
                       <button
                         type="button"
                         className={styles.btnGhostDanger}
                         disabled={rsvpAction}
                         onClick={() => {
-                          const groupLabel =
-                            rsvpFilter === 'bride'
-                              ? 'bên Cô dâu'
-                              : rsvpFilter === 'groom'
-                                ? 'bên Chú rể'
-                                : rsvpFilter === 'mutual'
-                                  ? 'nhóm Bạn chung'
-                                  : 'toàn bộ danh sách';
-                          if (!window.confirm(`Xóa xác nhận tham dự của ${groupLabel}?`)) return;
-                          void handleRsvpAction(
-                            async () => {
-                              if (rsvpFilter === 'all') {
-                                await clearRsvpConfirmations('');
-                              } else {
-                                for (const item of filteredRsvps) {
-                                  if (item?.id) await deleteRsvpConfirmation(item.id);
-                                }
+                          const isClearingAll =
+                            rsvpFilter === 'all' && rsvpSearch.trim() === '';
+                          const targetIds = isClearingAll
+                            ? null
+                            : filteredRsvps.map((row) => row.id).filter(Boolean);
+                          openPinDeleteDialog({
+                            title: 'Xác nhận xóa lời chúc & xác nhận tham dự',
+                            description: isClearingAll
+                              ? `Bạn có chắc chắn muốn xóa toàn bộ ${rsvps.length} lượt xác nhận & lời chúc không? Nhập mật mã Admin cấp cao để xác nhận.`
+                              : `Bạn có chắc chắn muốn xóa ${filteredRsvps.length} lượt xác nhận & lời chúc đang lọc không? Nhập mật mã Admin cấp cao để xác nhận.`,
+                            confirmLabel: 'Xác nhận xóa',
+                            onConfirm: async (verifiedPin) => {
+                              try {
+                                await clearRsvpConfirmations('', verifiedPin, targetIds);
+                                showToast(
+                                  isClearingAll
+                                    ? '✓ Đã xóa toàn bộ danh sách xác nhận & lời chúc!'
+                                    : `✓ Đã xóa ${filteredRsvps.length} lượt xác nhận & lời chúc đã lọc!`
+                                );
+                              } catch (err) {
+                                showToast(
+                                  err?.response?.data?.message ||
+                                    'Chưa thể xóa danh sách lời chúc. Vui lòng thử lại.'
+                                );
                               }
                             },
-                            `✓ Đã xóa xác nhận tham dự của ${groupLabel}!`,
-                          );
+                          });
                         }}
                       >
                         <Trash2 size={14} />
+                        <span>
+                          {rsvpFilter === 'all' && !rsvpSearch.trim()
+                            ? 'Xoá tất cả'
+                            : `Xoá mục lọc (${filteredRsvps.length})`}
+                        </span>
                       </button>
                     )}
                   </div>
@@ -5839,26 +7949,32 @@ export default function Admin() {
                 ) : (
                   <>
                     <div className={styles.tableWrap}>
-                      <table className={styles.dataTable}>
+                      <table className={`${styles.dataTable} ${styles.rsvpTable}`}>
                         <thead>
                           <tr>
-                            <th style={{ width: 48 }}>#</th>
-                            <th className={styles.rsvpNowrapCol}>Họ và tên khách mời</th>
+                            <th style={{ width: 38 }}>#</th>
+                            <th className={styles.rsvpNameCol}>Họ và tên khách mời</th>
                             <th className={styles.rsvpNowrapCol}>Thiệp xác nhận</th>
                             <th className={styles.rsvpNowrapCol}>Khách của</th>
+                            <th className={styles.rsvpNowrapCol}>Số người</th>
                             <th className={styles.rsvpNowrapCol}>Trạng thái</th>
                             <th className={styles.rsvpMessageCol}>Lời chúc</th>
                             <th className={styles.rsvpNowrapCol}>Thời gian</th>
-                            <th style={{ width: 60 }}>Xoá</th>
+                            {isSuperAdmin && <th className={styles.rsvpActionCol}>Xóa</th>}
                           </tr>
                         </thead>
                         <tbody>
                           {pagedRsvps.map((r, idx) => {
                             const rowNum = (safeRsvpPage - 1) * rsvpPageSize + idx + 1;
+                            const guestCountNum = Number(r.guestCount) || 1;
+                            const isLargeGroup = guestCountNum >= 4;
                             return (
-                              <tr key={r.id || rowNum}>
+                              <tr
+                                key={r.id || rowNum}
+                                className={isLargeGroup ? styles.rsvpRowManyGuests : undefined}
+                              >
                                 <td data-label="#">{rowNum}</td>
-                                <td data-label="Họ và tên" className={styles.rsvpNowrapCol}>
+                                <td data-label="Họ và tên" className={styles.rsvpNameCol}>
                                   <strong>{r.fullName}</strong>
                                 </td>
                                 <td data-label="Thiệp" className={styles.rsvpNowrapCol}>
@@ -5874,7 +7990,22 @@ export default function Admin() {
                                       : '👰 Nhà Gái (17.01)'}
                                   </span>
                                 </td>
-                                <td data-label="Khách của" className={styles.rsvpNowrapCol}>{r.side}</td>
+                                <td data-label="Khách của" className={styles.rsvpNowrapCol}>
+                                  {formatRsvpDisplaySide(r)}
+                                </td>
+                                <td data-label="Số người" className={styles.rsvpNowrapCol}>
+                                  <span
+                                    className={
+                                      isLargeGroup
+                                        ? styles.guestCountPlusBadge
+                                        : styles.monoBadge
+                                    }
+                                  >
+                                    {isLargeGroup
+                                      ? `${guestCountNum}+ người`
+                                      : `${guestCountNum} người`}
+                                  </span>
+                                </td>
                                 <td data-label="Trạng thái" className={styles.rsvpNowrapCol}>
                                   <span className={styles.statusActivePill}>
                                     ● {r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự'}
@@ -5884,19 +8015,37 @@ export default function Admin() {
                                   {r.message || '—'}
                                 </td>
                                 <td data-label="Thời gian" className={styles.rsvpNowrapCol}>
-                                  {r.dateFormatted || r.submittedAt}
+                                  {formatAdminDateTime(r)}
                                 </td>
-                                <td data-label="Xoá">
-                                  <button
-                                    type="button"
-                                    className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
-                                    title="Xoá bản ghi xác nhận"
-                                    disabled={rsvpAction}
-                                    onClick={() => handleRsvpAction(() => deleteRsvpConfirmation(r.id), '✓ Đã xóa xác nhận tham dự!')}
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                </td>
+                                {isSuperAdmin && (
+                                  <td data-label="Xóa" className={styles.rsvpActionCol}>
+                                    <button
+                                      type="button"
+                                      className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
+                                      title="Xóa lời chúc & xác nhận này"
+                                      onClick={() =>
+                                        openPinDeleteDialog({
+                                          title: 'Xác nhận xóa lời chúc',
+                                          description: `Bạn có chắc chắn muốn xóa lời chúc và xác nhận tham dự của "${r.fullName}" không? Nhập mật mã Admin cấp cao để xác nhận.`,
+                                          confirmLabel: 'Xác nhận xóa',
+                                          onConfirm: async (verifiedPin) => {
+                                            try {
+                                              await deleteRsvpConfirmation(r.id, verifiedPin);
+                                              showToast(`✓ Đã xóa lời chúc của ${r.fullName}!`);
+                                            } catch (err) {
+                                              showToast(
+                                                err?.response?.data?.message ||
+                                                  'Chưa thể xóa lời chúc. Vui lòng thử lại.'
+                                              );
+                                            }
+                                          },
+                                        })
+                                      }
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </td>
+                                )}
                               </tr>
                             );
                           })}
@@ -5920,6 +8069,458 @@ export default function Admin() {
               </div>
             </div>
           )}
+
+          {/* ═══════════════════════════════════════════════════
+              7. QUẢN TRỊ CẤP CAO (SECTION VISIBILITY & ADMIN ACCOUNTS)
+              ═══════════════════════════════════════════════════ */}
+          {activeTab === 'super-admin' && isSuperAdmin && (
+            <div className={styles.sectionStack}>
+              {/* Panel 1: Show / Hide Wedding Invitation Sections */}
+              <div className={styles.panelCard}>
+                <div className={styles.tableHeaderBar}>
+                  <div>
+                    <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                      <LayoutGrid
+                        size={16}
+                        style={{ verticalAlign: '-2px', marginRight: 6, color: '#0f4c81' }}
+                      />
+                      Ẩn / Hiển thị giao diện từng Section trên thiệp cưới
+                    </h3>
+                    <p className={styles.panelHint}>
+                      Chọn ẩn hoặc hiển thị độc lập các phần giao diện trên Thiệp Cô dâu và Thiệp Chú rể. Thay đổi có hiệu lực ngay sau khi bấm Lưu.
+                    </p>
+                  </div>
+
+                  <div className={styles.tableHeaderControls}>
+                    <div className={styles.segmentedTabs}>
+                      <button
+                        type="button"
+                        className={visibilitySide === 'bride' ? styles.segActive : ''}
+                        onClick={() => setVisibilitySide('bride')}
+                      >
+                        👰 Thiệp Cô dâu (/)
+                      </button>
+                      <button
+                        type="button"
+                        className={visibilitySide === 'groom' ? styles.segActive : ''}
+                        onClick={() => setVisibilitySide('groom')}
+                      >
+                        🤵 Thiệp Chú rể (/chu-re)
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className={styles.btnOutline}
+                      onClick={() => showAllSectionsForSide(visibilitySide)}
+                    >
+                      <Eye size={14} />
+                      <span>Hiện tất cả</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={styles.btnOutline}
+                      onClick={() => copySectionVisibilityToOtherSide(visibilitySide)}
+                    >
+                      <Copy size={14} />
+                      <span>
+                        Áp dụng sang {visibilitySide === 'bride' ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={styles.btnPrimary}
+                      disabled={savingSettings}
+                      onClick={() => handleSaveSettings('hiển thị giao diện Section')}
+                    >
+                      <Save size={14} />
+                      <span>Lưu hiển thị Section</span>
+                    </button>
+                  </div>
+                </div>
+
+                {(() => {
+                  const activeVis = resolveSectionVisibility(
+                    draft?.[visibilitySide]?.sectionVisibility
+                  );
+                  return (
+                    <div className={styles.superSectionGrid}>
+                      {SUPER_ADMIN_SECTION_OPTIONS.map((sec) => {
+                        const isVisible = activeVis[sec.key] !== false;
+                        return (
+                          <div
+                            key={sec.key}
+                            className={`${styles.sectionToggleCard} ${
+                              !isVisible ? styles.sectionToggleCardHidden : ''
+                            }`}
+                          >
+                            <div className={styles.sectionToggleInfo}>
+                              <div className={styles.sectionToggleTitleRow}>
+                                <strong>{sec.title}</strong>
+                              </div>
+                              <span className={styles.sectionToggleDesc}>{sec.desc}</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              className={`${styles.sectionVisBtn} ${
+                                isVisible ? styles.sectionVisBtnOn : styles.sectionVisBtnOff
+                              }`}
+                              onClick={() =>
+                                toggleSectionVisibilityField(visibilitySide, sec.key)
+                              }
+                            >
+                              {isVisible ? <Eye size={14} /> : <EyeOff size={14} />}
+                              <span>{isVisible ? 'Đang hiển thị' : 'Đang ẩn'}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Panel 2: Subordinate Admin Accounts Management */}
+              <div className={styles.panelCard}>
+                <div className={styles.tableHeaderBar}>
+                  <div>
+                    <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                      <ShieldCheck
+                        size={16}
+                        style={{ verticalAlign: '-2px', marginRight: 6, color: '#d97706' }}
+                      />
+                      Quản lý tài khoản Admin dưới quyền ({adminAccounts.length})
+                    </h3>
+                    <p className={styles.panelHint}>
+                      Tạo nhiều tài khoản Admin với mật mã riêng, đổi mật mã đăng nhập hoặc khóa quyền truy cập bất kỳ tài khoản Admin dưới quyền nào.
+                    </p>
+                  </div>
+
+                  <div className={styles.tableHeaderControls}>
+                    <button
+                      type="button"
+                      className={styles.btnOutline}
+                      disabled={loadingAccounts}
+                      onClick={() => void fetchAdminAccounts()}
+                    >
+                      <RefreshCw size={14} />
+                      <span>Làm mới</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Create Subordinate Admin Form */}
+                <form className={styles.createAdminGrid} onSubmit={handleCreateSubAdmin}>
+                  <div className={styles.fieldGroup}>
+                    <label>Tên hiển thị tài khoản Admin</label>
+                    <input
+                      type="text"
+                      className={styles.textInput}
+                      maxLength={60}
+                      placeholder="Ví dụ: Admin, Admin Nhà Gái, Admin 2..."
+                      value={newAdminName}
+                      onChange={(e) => setNewAdminName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className={styles.fieldGroup}>
+                    <label>Mật mã đăng nhập (1–32 chữ số) *</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        type={showNewAdminPin ? 'text' : 'password'}
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        maxLength={32}
+                        className={styles.textInput}
+                        placeholder="Nhập mật mã số riêng cho tài khoản này..."
+                        value={newAdminPin}
+                        onChange={(e) =>
+                          setNewAdminPin(e.target.value.replace(/[^0-9]/g, ''))
+                        }
+                        required
+                      />
+                      <button
+                        type="button"
+                        className={styles.btnOutline}
+                        title={showNewAdminPin ? 'Ẩn mật mã' : 'Hiện mật mã'}
+                        onClick={() => setShowNewAdminPin((v) => !v)}
+                      >
+                        {showNewAdminPin ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className={styles.btnPrimary}
+                    disabled={creatingAccount || !newAdminPin.trim()}
+                  >
+                    <UserPlus size={14} />
+                    <span>{creatingAccount ? 'Đang tạo…' : 'Tạo tài khoản Admin'}</span>
+                  </button>
+                </form>
+
+                {/* Accounts List */}
+                {loadingAccounts && adminAccounts.length === 0 ? (
+                  <div className={styles.emptyPrompt}>Đang tải danh sách tài khoản Admin…</div>
+                ) : adminAccounts.length === 0 ? (
+                  <div className={styles.emptyPrompt}>Chưa có tài khoản Admin nào.</div>
+                ) : (
+                  <div className={styles.accountList}>
+                    {adminAccounts.map((acc) => {
+                      const isSuperRow = acc.role === 'super_admin';
+                      const isEditing = editingAccountId === acc.id;
+                      const isBusy = busyAccountId === acc.id;
+                      return (
+                        <div
+                          key={acc.id}
+                          className={`${styles.accountCard} ${
+                            isSuperRow
+                              ? styles.accountCardSuper
+                              : acc.isLocked
+                                ? styles.accountCardLocked
+                                : ''
+                          }`}
+                        >
+                          <div className={styles.accountCardTop}>
+                            <div className={styles.accountIdentity}>
+                              <div
+                                className={`${styles.accountAvatar} ${
+                                  isSuperRow ? styles.adminAvatarSuper : ''
+                                }`}
+                              >
+                                {extractProfileInitials(
+                                  acc.displayName,
+                                  isSuperRow ? 'HH' : 'AD'
+                                )}
+                              </div>
+                              <div className={styles.accountNameBlock}>
+                                <div className={styles.accountNameRow}>
+                                  <strong>{acc.displayName}</strong>
+                                  {isSuperRow ? (
+                                    <span className={styles.superRoleTag}>
+                                      <Crown size={11} />
+                                      Admin cấp cao
+                                    </span>
+                                  ) : (
+                                    <span className={styles.normalRoleTag}>Admin</span>
+                                  )}
+                                  {acc.isLocked ? (
+                                    <span className={styles.statusLockedPill}>
+                                      <Ban size={11} />
+                                      Đã khóa truy cập
+                                    </span>
+                                  ) : (
+                                    <span className={styles.statusActivePill}>
+                                      <CheckCircle2 size={11} />
+                                      Đang hoạt động
+                                    </span>
+                                  )}
+                                </div>
+                                <span className={styles.accountMetaLine}>
+                                  Mã tài khoản: <code>{acc.id}</code> • Phiên đang mở:{' '}
+                                  <strong>{acc.activeSessionsCount || 0}</strong>
+                                  {acc.updatedAt
+                                    ? ` • Cập nhật: ${formatAdminDateTime(acc.updatedAt)}`
+                                    : ''}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className={styles.accountActionsRow}>
+                              {isSuperRow ? (
+                                <span className={styles.accountMetaLine}>
+                                  Toàn quyền hệ thống
+                                </span>
+                              ) : (
+                                <>
+                                  {!acc.isLocked && (
+                                    <button
+                                      type="button"
+                                      className={styles.btnPromoteSuper}
+                                      disabled={isBusy}
+                                      title="Nâng tài khoản này lên Admin cấp cao"
+                                      onClick={() =>
+                                        openPinDeleteDialog({
+                                          title: 'Nâng quyền lên Admin cấp cao',
+                                          description: `Bạn có chắc chắn muốn nâng tài khoản "${acc.displayName}" (${acc.id}) lên Admin cấp cao không? Tài khoản này sẽ có toàn quyền quản trị hệ thống, xóa dữ liệu, ẩn/hiện section và quản lý các Admin khác. Nhập mật mã Admin cấp cao để xác nhận.`,
+                                          confirmLabel: 'Xác nhận nâng quyền',
+                                          onConfirm: async (verifiedPin) => {
+                                            setBusyAccountId(acc.id);
+                                            try {
+                                              const res = await updateAdminAccount(
+                                                acc.id,
+                                                { role: 'super_admin' },
+                                                verifiedPin
+                                              );
+                                              setAdminAccounts((prev) =>
+                                                prev
+                                                  .map((item) =>
+                                                    item.id === acc.id ? res.account : item
+                                                  )
+                                                  .sort((a, b) =>
+                                                    a.role === b.role
+                                                      ? 0
+                                                      : a.role === 'super_admin'
+                                                        ? -1
+                                                        : 1
+                                                  )
+                                              );
+                                              if (editingAccountId === acc.id) {
+                                                setEditingAccountId(null);
+                                                setEditAccountName('');
+                                                setEditAccountPin('');
+                                              }
+                                              showToast(
+                                                `✓ Đã nâng quyền "${res.account.displayName}" lên Admin cấp cao!`
+                                              );
+                                            } catch (err) {
+                                              showToast(
+                                                err?.message ||
+                                                  'Chưa thể nâng quyền tài khoản Admin. Vui lòng thử lại.'
+                                              );
+                                            } finally {
+                                              setBusyAccountId('');
+                                            }
+                                          },
+                                        })
+                                      }
+                                    >
+                                      <Crown size={13} />
+                                      <span>Nâng cấp cao</span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    className={styles.btnOutline}
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      if (isEditing) {
+                                        setEditingAccountId(null);
+                                        setEditAccountName('');
+                                        setEditAccountPin('');
+                                      } else {
+                                        setEditingAccountId(acc.id);
+                                        setEditAccountName(acc.displayName || 'Admin');
+                                        setEditAccountPin('');
+                                      }
+                                    }}
+                                  >
+                                    <KeyRound size={13} />
+                                    <span>{isEditing ? 'Đóng' : 'Đổi mật mã / Tên'}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className={
+                                      acc.isLocked
+                                        ? styles.btnSuccessOutline
+                                        : styles.btnWarnOutline
+                                    }
+                                    disabled={isBusy}
+                                    onClick={() => void handleToggleLockSubAdmin(acc)}
+                                  >
+                                    {acc.isLocked ? (
+                                      <>
+                                        <Unlock size={13} />
+                                        <span>Mở khóa</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <LockKeyhole size={13} />
+                                        <span>Khóa tài khoản</span>
+                                      </>
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    className={`${styles.tableIconBtn} ${styles.tableIconDanger}`}
+                                    title="Xóa tài khoản Admin này"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      openPinDeleteDialog({
+                                        title: 'Xác nhận xóa tài khoản Admin',
+                                        description: `Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản "${acc.displayName}" (${acc.id}) không? Tài khoản này sẽ mất toàn bộ quyền truy cập trang Admin ngay lập tức.`,
+                                        confirmLabel: 'Xác nhận xóa tài khoản',
+                                        onConfirm: async (verifiedPin) => {
+                                          try {
+                                            await deleteAdminAccount(acc.id, verifiedPin);
+                                            setAdminAccounts((prev) =>
+                                              prev.filter((item) => item.id !== acc.id)
+                                            );
+                                            showToast(
+                                              `✓ Đã xóa tài khoản "${acc.displayName}"!`
+                                            );
+                                          } catch (err) {
+                                            showToast(
+                                              err?.message ||
+                                                'Chưa thể xóa tài khoản Admin. Vui lòng thử lại.'
+                                            );
+                                          }
+                                        },
+                                      })
+                                    }
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {isEditing && !isSuperRow && (
+                            <div className={styles.accountEditBox}>
+                              <div className={styles.fieldGroup}>
+                                <label>Tên hiển thị</label>
+                                <input
+                                  type="text"
+                                  maxLength={60}
+                                  className={styles.textInput}
+                                  value={editAccountName}
+                                  onChange={(e) => setEditAccountName(e.target.value)}
+                                />
+                              </div>
+                              <div className={styles.fieldGroup}>
+                                <label>Mật mã số mới (để trống nếu giữ nguyên)</label>
+                                <input
+                                  type="password"
+                                  inputMode="numeric"
+                                  autoComplete="new-password"
+                                  maxLength={32}
+                                  className={styles.textInput}
+                                  placeholder="Nhập mật mã mới bằng số..."
+                                  value={editAccountPin}
+                                  onChange={(e) =>
+                                    setEditAccountPin(e.target.value.replace(/[^0-9]/g, ''))
+                                  }
+                                />
+                              </div>
+                              <div className={styles.rowActions}>
+                                <button
+                                  type="button"
+                                  className={styles.btnPrimary}
+                                  disabled={isBusy}
+                                  onClick={() => void handleSaveSubAdminEdit(acc.id)}
+                                >
+                                  <Save size={13} />
+                                  <span>{isBusy ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
@@ -5933,6 +8534,106 @@ export default function Admin() {
           <QRCodeCanvas value={rowQrTargetUrl} size={512} level="H" includeMargin={false} />
         )}
       </div>
+
+      {invAction && (
+        <InvitationActionDialog
+          action={invAction}
+          playlist={draft?.music === settings?.music ? playlist : resolveEffectivePlaylist(settings?.music)}
+          settings={settings}
+          onConfirm={confirmInvitationAction}
+          onDismiss={() => setInvAction(null)}
+        />
+      )}
+
+      {/* Admin PIN Confirmation Modal */}
+      {pinConfirmDialog && (
+        <div
+          className={styles.pinModalOverlay}
+          onClick={closePinDeleteDialog}
+          role="presentation"
+        >
+          <form
+            className={styles.pinModalCard}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-pin-delete-title"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleConfirmPinDelete}
+            noValidate
+          >
+            <div className={styles.pinModalHeader}>
+              <div className={styles.pinModalIconWrap} aria-hidden="true">
+                <LockKeyhole size={20} strokeWidth={2} />
+              </div>
+              <button
+                type="button"
+                className={styles.pinModalCloseBtn}
+                onClick={closePinDeleteDialog}
+                disabled={pinVerifying}
+                aria-label="Đóng hộp thoại"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <h3 id="admin-pin-delete-title" className={styles.pinModalTitle}>
+              {pinConfirmDialog.title}
+            </h3>
+            <p className={styles.pinModalDesc}>{pinConfirmDialog.description}</p>
+
+            <label htmlFor="admin-delete-pin-input" className={styles.pinModalLabel}>
+              {isSuperAdmin ? 'Mật mã Admin cấp cao *' : 'Mật mã đăng nhập Admin *'}
+            </label>
+            <input
+              ref={pinInputRef}
+              id="admin-delete-pin-input"
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={32}
+              placeholder={
+                isSuperAdmin
+                  ? 'Nhập mật mã số của Admin cấp cao...'
+                  : 'Nhập mật mã số của Admin...'
+              }
+              className={`${styles.pinModalInput} ${
+                pinDialogError ? styles.pinModalInputError : ''
+              }`}
+              value={pinInputValue}
+              readOnly={pinVerifying}
+              onChange={(e) => {
+                setPinInputValue(e.target.value.replace(/[^0-9]/g, ''));
+                if (pinDialogError) setPinDialogError('');
+              }}
+            />
+
+            {pinDialogError && (
+              <p className={styles.pinModalError} role="alert">
+                {pinDialogError}
+              </p>
+            )}
+
+            <div className={styles.pinModalFooter}>
+              <button
+                type="button"
+                className={styles.pinModalCancelBtn}
+                onClick={closePinDeleteDialog}
+                disabled={pinVerifying}
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="submit"
+                className={styles.pinModalConfirmBtn}
+                disabled={pinVerifying}
+              >
+                <Trash2 size={14} />
+                <span>{pinVerifying ? 'Đang xác thực…' : pinConfirmDialog.confirmLabel}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Floating Feedback Toast */}
       {toastMessage && (

@@ -30,6 +30,7 @@ export default function Footer() {
     t.footer?.line2 ||
     'Sự hiện diện của Quý khách chính là món quà ý nghĩa nhất dành cho chúng tôi.';
   const thankYou = t.footer?.thankYou || 'Thank you!';
+  const [creditBeforeName, creditAfterName] = t.footer.credit.split('{name}');
   const creditLabel = themeConfig?.creditLabel || 'Hoàng Huynh';
   const creditUrl = themeConfig?.creditUrl || 'https://hoanghuynh-portfolio.netlify.app/';
 
@@ -68,10 +69,11 @@ export default function Footer() {
         <Divider />
         <p className={styles.thankYouScript}>{thankYou}</p>
         <p className={styles.credit}>
-          Powered by{' '}
+          {creditBeforeName}
           <a href={creditUrl} target="_blank" rel="noopener noreferrer">
             {creditLabel}
           </a>
+          {creditAfterName}
         </p>
       </motion.div>
     </footer>

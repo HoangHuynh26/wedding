@@ -466,15 +466,19 @@ function cpuPainter(output, atlas) {
   };
 }
 
-export default function OrganzaBow({ opening }) {
+export default function OrganzaBow({ opening, onReady }) {
   const [useCpu, setUseCpu] = useState(false);
   const canvas = useRef(null);
   const fallback = useRef(null);
   const animation = useRef(null);
   const start = useRef(null);
+  const onReadyRef = useRef(onReady);
+  const readyNotifiedRef = useRef(false);
+  onReadyRef.current = onReady;
 
   useEffect(() => {
     const element = canvas.current;
+    const photo = fallback.current;
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let disposed = false;
     let frame;
@@ -482,21 +486,45 @@ export default function OrganzaBow({ opening }) {
     let lastTime;
     let lastScale;
     let painter;
+    let painterFailed = false;
+
+    const markBowReady = () => {
+      if (disposed || readyNotifiedRef.current) return;
+      readyNotifiedRef.current = true;
+      onReadyRef.current?.();
+    };
+
+    const recoverPainter = () => {
+      painterFailed = true;
+      element.hidden = true;
+      photo.hidden = false;
+      if (!useCpu) {
+        setUseCpu(true);
+      } else {
+        markBowReady();
+      }
+    };
 
     const run = (now) => {
       cancelAnimationFrame(frame);
       clearTimeout(wake);
-      if (!painter || disposed) return;
+      if (!painter || disposed || painterFailed) return;
       const elapsed = start.current === null ? 0 : now - start.current;
       const time = motion.matches && start.current !== null ? finishTime : elapsed;
       const visibleTime = time < 1400 ? 0 : time;
       const bowScale = getDesktopBowScale();
       if (visibleTime !== lastTime || bowScale !== lastScale) {
-        paintBow(painter, visibleTime, bowScale);
+        try {
+          paintBow(painter, visibleTime, bowScale);
+        } catch {
+          recoverPainter();
+          return;
+        }
       }
       lastTime = visibleTime;
       lastScale = bowScale;
-      if (fallback.current) fallback.current.hidden = true;
+      photo.hidden = true;
+      markBowReady();
       if (start.current !== null && time < 1400) {
         wake = window.setTimeout(refresh, 1400 - time);
       } else if (start.current !== null && time < finishTime) {
@@ -506,37 +534,40 @@ export default function OrganzaBow({ opening }) {
 
     const refresh = () => run(performance.now());
     animation.current = refresh;
-    motion.addEventListener('change', refresh);
+    motion.addEventListener?.('change', refresh);
     window.addEventListener('resize', refresh);
 
-    const image = new Image();
-    const switchToCanvas = () => setUseCpu(true);
-    element.addEventListener('webglcontextlost', switchToCanvas);
-    image.onload = () => {
-      if (disposed) return;
-      const atlas = makeAtlas(image);
-      const gl =
-        !useCpu && element.getContext('webgl', { alpha: true, antialias: true, depth: false });
-      const ctx = !gl && element.getContext('2d');
-      painter = gl ? gpuPainter(gl, atlas) : ctx && cpuPainter(ctx, atlas);
-      if (gl && !painter) {
-        switchToCanvas();
+    const loadPainter = () => {
+      if (disposed || painter || painterFailed || !photo.naturalWidth) return;
+      try {
+        const atlas = makeAtlas(photo);
+        const gl =
+          !useCpu && element.getContext('webgl', { alpha: true, antialias: true, depth: false });
+        const ctx = !gl && element.getContext('2d');
+        painter = gl ? gpuPainter(gl, atlas) : ctx && cpuPainter(ctx, atlas);
+      } catch {
+        recoverPainter();
         return;
       }
-      if (!painter && fallback.current) {
-        fallback.current.hidden = false;
+      if (!painter) {
+        recoverPainter();
         return;
       }
       refresh();
     };
-    image.src = photoUrl;
+
+    element.addEventListener('webglcontextlost', recoverPainter);
+    photo.addEventListener('load', loadPainter);
+    photo.addEventListener('error', markBowReady);
+    if (photo.complete && photo.naturalWidth > 0) loadPainter();
 
     return () => {
       disposed = true;
       animation.current = null;
-      image.onload = null;
-      element.removeEventListener('webglcontextlost', switchToCanvas);
-      motion.removeEventListener('change', refresh);
+      photo.removeEventListener('load', loadPainter);
+      photo.removeEventListener('error', markBowReady);
+      element.removeEventListener('webglcontextlost', recoverPainter);
+      motion.removeEventListener?.('change', refresh);
       window.removeEventListener('resize', refresh);
       cancelAnimationFrame(frame);
       clearTimeout(wake);
@@ -553,10 +584,12 @@ export default function OrganzaBow({ opening }) {
     <>
       <img
         ref={fallback}
-        hidden
         className={styles.photo}
         data-opening={opening}
         src={photoUrl}
+        loading="eager"
+        fetchPriority="high"
+        decoding="sync"
         alt=""
         aria-hidden="true"
       />

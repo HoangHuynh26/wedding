@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import axios from 'axios';
 import weddingConfig from '../config/weddingConfig';
-import { clearAdminSession, getAdminAuthorization } from '../services/adminSession';
+import { clearAdminSession, getAdminAuthorization, readAdminSession } from '../services/adminSession';
 import { resolveApiBaseUrl } from '../utils/apiUrl';
 
 const api = axios.create({
@@ -18,8 +18,11 @@ const LEGACY_BRIDE_HISTORY = 'wedding_invitation_links_history';
 const LEGACY_GROOM_HISTORY = 'wedding_invitation_links_history_groom';
 const SETTINGS_REFRESH_INTERVAL = 30_000;
 
-function adminOptions(params = undefined) {
-  return { headers: getAdminAuthorization(), params };
+function adminOptions(params = undefined, extraHeaders = undefined) {
+  return {
+    headers: extraHeaders ? { ...getAdminAuthorization(), ...extraHeaders } : getAdminAuthorization(),
+    params,
+  };
 }
 
 async function adminRequest(request) {
@@ -38,6 +41,73 @@ async function adminRequest(request) {
     }
     throw error;
   }
+}
+
+export const DEFAULT_SECTION_VISIBILITY = {
+  countdown: true,
+  invitation: true,
+  scratch: true,
+  schedule: true,
+  venue: true,
+  gallery: true,
+  rsvp: true,
+  footer: true,
+};
+
+export function resolveSectionVisibility(raw) {
+  const base = { ...DEFAULT_SECTION_VISIBILITY };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  for (const key of Object.keys(DEFAULT_SECTION_VISIBILITY)) {
+    if (typeof raw[key] === 'boolean') {
+      base[key] = raw[key];
+    }
+  }
+  return base;
+}
+
+export function resolveEffectivePlaylist(musicSettings, basePlaylist = weddingConfig.playlist || []) {
+  const deletedSet = new Set(
+    Array.isArray(musicSettings?.deletedTrackIds)
+      ? musicSettings.deletedTrackIds.map((id) => String(id || '').trim().toLowerCase()).filter(Boolean)
+      : []
+  );
+
+  const builtIn = (Array.isArray(basePlaylist) ? basePlaylist : []).filter((track) => {
+    const id = String(track?.id || '').trim().toLowerCase();
+    return id && !deletedSet.has(id);
+  });
+
+  const customRaw = Array.isArray(musicSettings?.customTracks) ? musicSettings.customTracks : [];
+  const seenIds = new Set(builtIn.map((t) => String(t.id).toLowerCase()));
+  const customTracks = [];
+
+  for (const item of customRaw) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim();
+    const title = String(item.title || '').trim();
+    const src = String(item.src || '').trim();
+    if (!id || !title || !src) continue;
+    const lowerId = id.toLowerCase();
+    if (deletedSet.has(lowerId) || seenIds.has(lowerId)) continue;
+    seenIds.add(lowerId);
+    customTracks.push({
+      id,
+      title,
+      artist: String(item.artist || 'Custom').trim() || 'Custom',
+      country: String(item.country || 'Tùy chỉnh').trim() || 'Tùy chỉnh',
+      tag: String(item.tag || item.country || 'Nhạc tùy chỉnh').trim(),
+      category: String(item.category || 'vietnam').trim() || 'vietnam',
+      duration: String(item.duration || '1:06').trim() || '1:06',
+      src,
+      fallbackSrc: String(item.fallbackSrc || src).trim(),
+      isCustom: true,
+    });
+  }
+
+  return [...customTracks, ...builtIn].map((track, idx) => ({
+    ...track,
+    stt: idx + 1,
+  }));
 }
 
 export const DEFAULT_MEDIA_SLOTS = {
@@ -140,7 +210,7 @@ export const DEFAULT_MEDIA_SLOTS = {
     category: 'scratch',
   },
   jeweled_frame: {
-    src: '/mauve-theme/jeweled-frame-cutout.webp?v=4',
+    src: '/mauve-theme/diamond-station-frame.webp?v=4',
     position: '50% 50%',
     alt: '',
     label: 'Khung đá pha lê & ngọc trai 3D bao quanh ảnh cào',
@@ -189,6 +259,105 @@ export const DEFAULT_MEDIA_SLOTS = {
     category: 'footer',
   },
 };
+
+export function parseVietnamLockTimestampMs(rawLockAt) {
+  if (!rawLockAt) return NaN;
+  const trimmed = String(rawLockAt).trim();
+  if (!trimmed) return NaN;
+  let candidate = trimmed;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    candidate = `${trimmed}T23:59:00+07:00`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
+    candidate = `${trimmed}:00+07:00`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    candidate = `${trimmed}+07:00`;
+  }
+  const ms = Date.parse(candidate);
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+export function formatVietnamLockDateTimeLocal(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const vn = new Date(ms + 7 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())}T${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}`;
+}
+
+const EN_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function syncLockDateIntoSubtitle(subtitleText, rawLockAt, lang = 'vi') {
+  const text = typeof subtitleText === 'string' ? subtitleText : '';
+  if (!text) return text;
+  const ms = parseVietnamLockTimestampMs(rawLockAt);
+  if (!Number.isFinite(ms)) return text;
+
+  const vn = new Date(ms + 7 * 3600 * 1000);
+  const year = vn.getUTCFullYear();
+  const monthIdx = vn.getUTCMonth();
+  const dayNum = vn.getUTCDate();
+  const pad = (n) => String(n).padStart(2, '0');
+  const dd = pad(dayNum);
+  const mm = pad(monthIdx + 1);
+
+  if (lang === 'en') {
+    const enDate = `${EN_MONTH_NAMES[monthIdx]} ${dayNum}, ${year}`;
+    const enMonthRegex =
+      /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sep\.?|Sept\.?|Oct\.?|Nov\.?|Dec\.?)\s+\d{1,2}(?:st|nd|rd|th)?,\s*\d{4}\b/i;
+    if (enMonthRegex.test(text)) {
+      return text.replace(enMonthRegex, enDate);
+    }
+    return text.replace(/\b\d{1,2}([./-])\d{1,2}\1\d{4}\b/, `${dd}$1${mm}$1${year}`);
+  }
+
+  if (lang === 'zh') {
+    const zhDate = `${year}年${mm}月${dd}日`;
+    const zhRegex = /\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日/;
+    if (zhRegex.test(text)) {
+      return text.replace(zhRegex, zhDate);
+    }
+    return text.replace(/\b\d{4}([./-])\d{1,2}\1\d{1,2}\b/, zhDate);
+  }
+
+  const viNumericRegex = /\b\d{1,2}([./-])\d{1,2}\1\d{4}\b/;
+  if (viNumericRegex.test(text)) {
+    return text.replace(viNumericRegex, `${dd}$1${mm}$1${year}`);
+  }
+  const viWordsRegex = /ngày\s+\d{1,2}\s+tháng\s+\d{1,2}(?:\s+năm)?\s+\d{4}/i;
+  if (viWordsRegex.test(text)) {
+    return text.replace(viWordsRegex, `ngày ${dd} tháng ${mm} năm ${year}`);
+  }
+  return text;
+}
+
+export function evaluateSideRsvpLock(sideConfig = {}, nowMs = Date.now()) {
+  const mode = ['auto', 'locked', 'unlocked'].includes(sideConfig?.rsvpLockMode)
+    ? sideConfig.rsvpLockMode
+    : 'auto';
+  const lockAt = typeof sideConfig?.rsvpLockAt === 'string' ? sideConfig.rsvpLockAt.trim() : '';
+  const lockAtMs = parseVietnamLockTimestampMs(lockAt);
+  const isDateReached = Number.isFinite(lockAtMs) && nowMs >= lockAtMs;
+  const isLocked = mode === 'locked' ? true : mode === 'unlocked' ? false : isDateReached;
+  return {
+    isLocked,
+    lockMode: mode,
+    lockAt,
+    lockAtMs,
+    isDateReached,
+  };
+}
 
 export function buildDefaultRsvpSideOptions(side = 'bride') {
   const brideOpt = {
@@ -301,7 +470,7 @@ export function buildDefaultAuxiliaryContent() {
         guestLabel: 'Khách mời:',
         sideSummary: 'Khách của:',
         messageSummary: 'Lời chúc:',
-        statusLabel: 'Tình trạng:',
+        statusLabel: 'Trạng thái:',
         statusConfirmed: 'Đã xác nhận tham dự ✓',
       },
       quickActions: {
@@ -316,7 +485,7 @@ export function buildDefaultAuxiliaryContent() {
       },
       seo: {
         bridePageTitle: 'Lễ Vu Quy | Thu Hiền & Đình Huy • 17.01.2027',
-        groomPageTitle: 'Lễ Thành Hôn | Đình Huy & Thu Hiền • 24.01.2027',
+        groomPageTitle: 'Lễ Tân Hôn | Đình Huy & Thu Hiền • 24.01.2027',
         brideDescription: 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Vu Quy của chúng mình.',
         groomDescription: 'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Thành Hôn của chúng mình tại Nhà Hàng White Palace.',
       },
@@ -571,6 +740,8 @@ export function buildDefaultCmsSettings() {
       defaultSongId: weddingConfig.music?.id || 'young-and-beautiful',
       brideDefaultSongId: '',
       groomDefaultSongId: '',
+      customTracks: [],
+      deletedTrackIds: [],
     },
     media: Object.fromEntries(
       Object.entries(DEFAULT_MEDIA_SLOTS).map(([k, v]) => [k, { ...v }])
@@ -640,6 +811,12 @@ export function buildDefaultCmsSettings() {
       avatar: '/bride.webp',
       bio: 'Cô gái dịu dàng, thông minh và tràn đầy năng lượng tích cực, luôn mang lại nụ cười và sự ấm áp cho mọi người.',
       rsvpSubtitle: 'Để gia đình chuẩn bị chu đáo nhất, xin Quý khách vui lòng xác nhận trước ngày 05.01.2027.',
+      rsvpLockAt: '2027-01-05T23:59',
+      rsvpLockMode: 'auto',
+      rsvpThankYouTitle: 'Lời Cảm Ơn',
+      rsvpThankYouMessage:
+        'Từ tận đáy lòng, Thu Hiền & Đình Huy xin gửi lời cảm ơn chân thành nhất đến Quý khách vì những tình cảm yêu thương và lời chúc phúc tốt đẹp dành cho hai đứa mình.',
+      sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
       rsvpSideOptions: buildDefaultRsvpSideOptions('bride'),
       scheduleItems: [
         {
@@ -677,6 +854,9 @@ export function buildDefaultCmsSettings() {
           address: '1322/768, Trang Dai Ward, Dong Nai City, Vietnam',
           rsvpSubtitle:
             'Please confirm your attendance before January 5, 2027, so our family can prepare for your visit.',
+          rsvpThankYouTitle: 'Thank You',
+          rsvpThankYouMessage:
+            'From the bottom of our hearts, Thu Hien & Dinh Huy sincerely thank you for your warm affection and wonderful wedding blessings for both of us.',
           scheduleItems: [
             {
               time: '10:30 AM',
@@ -714,6 +894,9 @@ export function buildDefaultCmsSettings() {
           regionCaps: '越南同奈市 · 长台坊',
           address: '越南同奈市长台坊 1322/768 号',
           rsvpSubtitle: '为便于家人周全准备席位与招待，烦请您于 2027年01月05日 前确认出席。',
+          rsvpThankYouTitle: '诚挚感谢',
+          rsvpThankYouMessage:
+            '谨自内心深处，秋贤与廷辉向您致以最诚挚的谢意，感谢您给予我们俩的深厚情谊与美好新婚祝福。',
           scheduleItems: [
             {
               time: '上午 10:30',
@@ -761,6 +944,12 @@ export function buildDefaultCmsSettings() {
       avatar: '/groom.webp',
       bio: 'Một chàng trai chân thành, ấm áp và luôn trân trọng từng khoảnh khắc bình yên bên gia đình và người thương.',
       rsvpSubtitle: 'Để gia đình chuẩn bị chu đáo nhất cho buổi tiệc tối tại Nhà Hàng White Palace, xin Quý khách vui lòng xác nhận trước ngày 10.01.2027.',
+      rsvpLockAt: '2027-01-10T23:59',
+      rsvpLockMode: 'auto',
+      rsvpThankYouTitle: 'Lời Cảm Ơn',
+      rsvpThankYouMessage:
+        'Từ tận đáy lòng, Đình Huy & Thu Hiền xin gửi lời cảm ơn chân thành nhất đến Quý khách vì những tình cảm yêu thương và lời chúc phúc tốt đẹp dành cho hai đứa mình.',
+      sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
       rsvpSideOptions: buildDefaultRsvpSideOptions('groom'),
       scheduleItems: [
         {
@@ -793,6 +982,9 @@ export function buildDefaultCmsSettings() {
           address: '588 Pham Van Dong, Hiep Binh Chanh Ward, Thu Duc City, Ho Chi Minh City',
           rsvpSubtitle:
             'Please confirm your attendance before January 10, 2027, so our family can prepare for the evening banquet at White Palace.',
+          rsvpThankYouTitle: 'Thank You',
+          rsvpThankYouMessage:
+            'From the bottom of our hearts, Dinh Huy & Thu Hien sincerely thank you for your warm affection and wonderful wedding blessings for both of us.',
           scheduleItems: [
             {
               time: '17:30 PM',
@@ -824,6 +1016,9 @@ export function buildDefaultCmsSettings() {
           address: '胡志明市守德市协平政坊范文同街 588 号 (White Palace)',
           rsvpSubtitle:
             '为便于家人周全准备 White Palace 晚宴席位与招待，烦请您于 2027年01月10日 前确认出席。',
+          rsvpThankYouTitle: '诚挚感谢',
+          rsvpThankYouMessage:
+            '谨自内心深处，廷辉与秋贤向您致以最诚挚的谢意，感谢您给予我们俩的深厚情谊与美好新婚祝福。',
           scheduleItems: [
             {
               time: '17:30 PM',
@@ -917,6 +1112,12 @@ function mergeMediaSlots(defMedia, savedMedia) {
   for (const [k, defSlot] of Object.entries(defMedia)) {
     merged[k] = { ...defSlot, ...(savedMedia?.[k] || {}) };
   }
+  // Older invitations saved the bundled frame URL in their media settings.
+  const frameSrc = merged.jeweled_frame?.src;
+  if (frameSrc?.split('?')[0] === '/mauve-theme/diamond-station-frame.webp' ||
+      frameSrc?.split('?')[0] === '/mauve-theme/jeweled-frame-cutout.webp') {
+    merged.jeweled_frame.src = defMedia.jeweled_frame.src;
+  }
   if (savedMedia && typeof savedMedia === 'object') {
     for (const [k, slot] of Object.entries(savedMedia)) {
       if (!merged[k] && slot && typeof slot === 'object') {
@@ -948,6 +1149,10 @@ function mergeSideBranch(defSide, savedSide) {
     ...s,
     scheduleItems,
     rsvpSideOptions,
+    sectionVisibility: resolveSectionVisibility({
+      ...(defSide.sectionVisibility || {}),
+      ...(s.sectionVisibility || {}),
+    }),
     i18n: {
       en: mergeLoc(defSide.i18n.en, s.i18n?.en),
       zh: mergeLoc(defSide.i18n.zh, s.i18n?.zh),
@@ -959,7 +1164,16 @@ function deepMergeSettings(defaults, saved) {
   if (!saved || typeof saved !== 'object') return defaults;
   return {
     theme: { ...defaults.theme, ...(saved.theme || {}) },
-    music: { ...defaults.music, ...(saved.music || {}) },
+    music: {
+      ...defaults.music,
+      ...(saved.music || {}),
+      customTracks: Array.isArray(saved.music?.customTracks)
+        ? saved.music.customTracks
+        : defaults.music.customTracks,
+      deletedTrackIds: Array.isArray(saved.music?.deletedTrackIds)
+        ? saved.music.deletedTrackIds
+        : defaults.music.deletedTrackIds,
+    },
     media: mergeMediaSlots(defaults.media, saved.media),
     gallery: Array.isArray(saved.gallery) ? saved.gallery : defaults.gallery,
     story: Array.isArray(saved.story) ? saved.story : defaults.story,
@@ -998,17 +1212,131 @@ function saveLocalJson(key, val) {
   }
 }
 
+export function formatViDateTime(dateInput) {
+  const d =
+    dateInput instanceof Date && !Number.isNaN(dateInput.getTime())
+      ? dateInput
+      : new Date(dateInput);
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(safe);
+    const map = {};
+    for (const part of parts) {
+      map[part.type] = part.value;
+    }
+    const hh = String(map.hour === '24' ? '00' : map.hour || '00').padStart(2, '0');
+    const mm = String(map.minute || '00').padStart(2, '0');
+    return `${hh}:${mm} ${map.day}/${map.month}/${map.year}`;
+  } catch {
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(safe.getHours())}:${pad(safe.getMinutes())} ${pad(safe.getDate())}/${pad(
+      safe.getMonth() + 1
+    )}/${safe.getFullYear()}`;
+  }
+}
+
+export function resolveAdminRecordDate(record = {}) {
+  if (!record || typeof record !== 'object') return new Date();
+
+  const idStr = String(record.id || '').trim();
+  const idMatch = /^(?:inv_|rsvp_)?(\d{12,14})(?:_|$)/.exec(idStr);
+  if (idMatch) {
+    const ms = Number(idMatch[1]);
+    if (Number.isFinite(ms) && ms > 1577836800000) {
+      return new Date(ms);
+    }
+  }
+
+  for (const raw of [record.createdAt, record.submittedAt]) {
+    if (!raw) continue;
+    if (raw instanceof Date && !Number.isNaN(raw.getTime())) return raw;
+    const str = String(raw).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+      const parsed = new Date(str);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+  }
+
+  const fallbackYear = new Date().getFullYear();
+  for (const raw of [record.createdDisplay, record.dateFormatted, record.createdAt, record.submittedAt]) {
+    const str = String(raw || '').trim();
+    if (!str) continue;
+    const timeFirst = /^(\d{1,2}):(\d{2})(?::(\d{2}))?[\s,;-]+(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?$/.exec(
+      str
+    );
+    if (timeFirst) {
+      const [, hh, mm, ss = '0', dd, mo, yy] = timeFirst;
+      const year = yy ? (yy.length === 2 ? 2000 + Number(yy) : Number(yy)) : fallbackYear;
+      const iso = `${year}-${String(mo).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(
+        hh
+      ).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}+07:00`;
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+    const dateFirst = /^(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{2,4}))?[\s,;-]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(
+      str
+    );
+    if (dateFirst) {
+      const [, dd, mo, yy, hh, mm, ss = '0'] = dateFirst;
+      const year = yy ? (yy.length === 2 ? 2000 + Number(yy) : Number(yy)) : fallbackYear;
+      const iso = `${year}-${String(mo).padStart(2, '0')}-${String(dd).padStart(2, '0')}T${String(
+        hh
+      ).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}+07:00`;
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+
+  return new Date();
+}
+
+export function formatAdminDateTime(record) {
+  if (!record) return '';
+  if (typeof record === 'string' || typeof record === 'number' || record instanceof Date) {
+    return formatViDateTime(resolveAdminRecordDate({ createdAt: record }));
+  }
+  return formatViDateTime(resolveAdminRecordDate(record));
+}
+
+function normalizeInvitationRecord(item) {
+  if (!item || typeof item !== 'object') return item;
+  const resolvedDate = resolveAdminRecordDate(item);
+  return {
+    ...item,
+    createdAt: resolvedDate.toISOString(),
+    createdDisplay: formatViDateTime(resolvedDate),
+  };
+}
+
 function migrateLegacyInvitations() {
   if (typeof window === 'undefined') return [];
   const existing = loadLocalJson(LS_INVITATIONS_KEY, null);
-  if (Array.isArray(existing)) return existing;
+  if (Array.isArray(existing)) {
+    const normalized = existing
+      .map(normalizeInvitationRecord)
+      .sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
+    saveLocalJson(LS_INVITATIONS_KEY, normalized);
+    return normalized;
+  }
 
   const brideOld = loadLocalJson(LEGACY_BRIDE_HISTORY, []);
   const groomOld = loadLocalJson(LEGACY_GROOM_HISTORY, []);
   const combined = [
-    ...(Array.isArray(groomOld) ? groomOld.map((x) => ({ ...x, side: 'groom', createdDisplay: x.createdAt })) : []),
-    ...(Array.isArray(brideOld) ? brideOld.map((x) => ({ ...x, side: 'bride', createdDisplay: x.createdAt })) : []),
-  ];
+    ...(Array.isArray(groomOld)
+      ? groomOld.map((x) => normalizeInvitationRecord({ ...x, side: 'groom', createdDisplay: x.createdAt }))
+      : []),
+    ...(Array.isArray(brideOld)
+      ? brideOld.map((x) => normalizeInvitationRecord({ ...x, side: 'bride', createdDisplay: x.createdAt }))
+      : []),
+  ].sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
   saveLocalJson(LS_INVITATIONS_KEY, combined);
   return combined;
 }
@@ -1153,7 +1481,24 @@ if (typeof window !== 'undefined' && !isPreviewIframe) {
   void syncCmsSettings(true).catch(() => {});
 }
 
-export async function syncInvitations(force = false) {
+let invitationQueue = Promise.resolve();
+
+function queueInvitationOperation(operation) {
+  const next = invitationQueue.then(operation);
+  invitationQueue = next.catch(() => {});
+  return next;
+}
+
+function acceptInvitations(invitations) {
+  saveLocalJson(LS_INVITATIONS_KEY, invitations);
+  setState({ invitations });
+}
+
+export function syncInvitations() {
+  return queueInvitationOperation(fetchInvitations);
+}
+
+async function fetchInvitations() {
   if (!invitationHistoryRead) {
     invitationHistoryRead = true;
     setState({ invitations: migrateLegacyInvitations() });
@@ -1182,26 +1527,29 @@ export async function syncInvitations(force = false) {
   );
   const uploadedLocal = [];
   if (unsyncedLocal.length > 0) {
+    const normalizedUnsynced = unsyncedLocal.map(normalizeInvitationRecord);
     const uploadResults = await Promise.allSettled(
-      unsyncedLocal.map((item) =>
+      normalizedUnsynced.map((item) =>
         adminRequest(api.post('/api/cms/invitations', item, adminOptions()))
       )
     );
-    unsyncedLocal.forEach((item, idx) => {
-      const ok = uploadResults[idx]?.status === 'fulfilled' && uploadResults[idx].value?.data?.persistent === true;
-      uploadedLocal.push({ ...item, syncedToDb: ok });
+    normalizedUnsynced.forEach((item, idx) => {
+      const result = uploadResults[idx];
+      const saved = result.status === 'fulfilled' && result.value?.data?.persistent === true;
+      uploadedLocal.push({ ...item, ...(saved ? result.value.data.invitation : {}), syncedToDb: saved });
     });
   }
 
   const mergedMap = new Map();
-  for (const item of [...uploadedLocal, ...serverInvitations]) {
-    if (item?.id) mergedMap.set(String(item.id), item);
+  for (const rawItem of [...uploadedLocal, ...serverInvitations]) {
+    if (rawItem?.id) {
+      mergedMap.set(String(rawItem.id), normalizeInvitationRecord(rawItem));
+    }
   }
   const invitations = Array.from(mergedMap.values()).sort(
     (a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0)
   );
-  saveLocalJson(LS_INVITATIONS_KEY, invitations);
-  setState({ invitations });
+  acceptInvitations(invitations);
   return invitations;
 }
 
@@ -1250,37 +1598,36 @@ export function getLegacyCmsSettings() {
   return legacy?.updatedAt ? deepMergeSettings(defaults, legacy) : null;
 }
 
-const SS_VERIFIED_INVITATIONS_KEY = 'wedding_verified_guest_links_v1';
+const SS_VERIFIED_INVITATIONS_KEY = 'wedding_verified_guest_links_v3';
 
-function buildGuestVerificationKey({ side = 'bride', guestName = '', inviterName = '', lang = 'vi', songId = '' }) {
+function buildGuestVerificationKey({ side = 'bride', guestName = '', inviterName = '', lang = 'vi', songId = '', inviteId = '' }) {
   const cleanSide = side === 'groom' ? 'groom' : 'bride';
   const cleanGuest = String(guestName || '').trim().toLowerCase();
   const cleanInviter = String(inviterName || '').trim().toLowerCase();
   const cleanLang = lang === 'zh' ? 'zh' : lang === 'en' ? 'en' : 'vi';
   const cleanSong = String(songId || '').trim().toLowerCase();
-  return `${cleanSide}|${cleanGuest}|${cleanInviter}|${cleanLang}|${cleanSong}`;
+  return JSON.stringify([cleanSide, cleanGuest, cleanInviter, cleanLang, cleanSong, inviteId]);
 }
 
-export function isCachedVerifiedInvitation(params) {
-  if (typeof window === 'undefined') return false;
+export function getCachedVerifiedInvitation(params) {
+  if (typeof window === 'undefined') return null;
   try {
     const raw = window.sessionStorage.getItem(SS_VERIFIED_INVITATIONS_KEY);
-    if (!raw) return false;
-    const map = JSON.parse(raw);
-    return map?.[buildGuestVerificationKey(params)] === true;
+    const result = raw ? JSON.parse(raw)?.[buildGuestVerificationKey(params)] : null;
+    return result?.valid === true ? result : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-function setCachedVerifiedInvitation(params, isValid) {
+function setCachedVerifiedInvitation(params, result) {
   if (typeof window === 'undefined') return;
   try {
     const raw = window.sessionStorage.getItem(SS_VERIFIED_INVITATIONS_KEY);
     const map = raw ? JSON.parse(raw) : {};
     const key = buildGuestVerificationKey(params);
-    if (isValid) {
-      map[key] = true;
+    if (result.valid) {
+      map[key] = result;
     } else {
       delete map[key];
     }
@@ -1296,6 +1643,7 @@ export async function verifyGuestInvitation({
   inviterName = '',
   lang = 'vi',
   songId = '',
+  inviteId = '',
 }) {
   const queryParams = {
     side: side === 'groom' ? 'groom' : 'bride',
@@ -1303,6 +1651,7 @@ export async function verifyGuestInvitation({
     inviter: String(inviterName || '').trim(),
     lang: lang === 'zh' ? 'zh' : lang === 'en' ? 'en' : 'vi',
     music: String(songId || '').trim().toLowerCase(),
+    ...(inviteId ? { inviteId } : {}),
   };
 
   let res;
@@ -1317,18 +1666,47 @@ export async function verifyGuestInvitation({
     }
   }
 
+  const details = res?.data?.invitation;
   const valid = res?.data?.valid === true;
-  setCachedVerifiedInvitation({ side, guestName, inviterName, lang, songId }, valid);
-  return valid;
+  const invitation = valid && typeof details?.guestName === 'string' &&
+    typeof details.inviter === 'string' && ['vi', 'en', 'zh'].includes(details.lang) &&
+    typeof details.songId === 'string'
+    ? {
+        guestName: details.guestName.trim(),
+        inviter: details.inviter.trim(),
+        lang: details.lang,
+        songId: details.songId.trim().toLowerCase(),
+      }
+    : null;
+  const result = {
+    valid,
+    guestName: typeof res?.data?.guestName === 'string' ? res.data.guestName.trim() : '',
+    invitation,
+  };
+  setCachedVerifiedInvitation({ side, guestName, inviterName, lang, songId, inviteId }, result);
+  return result;
 }
 
-/**
- * Every click on "Sao chép link" creates 1 tracked invitation card record and persists it to Neon DB.
- */
-export async function recordCreatedInvitation(item) {
+const pendingInvitationSaves = new Map();
+
+export function recordCreatedInvitation(item) {
+  const id = String(item.id || '').trim() || `inv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const pending = pendingInvitationSaves.get(id);
+  if (pending) return pending;
+
+  const save = queueInvitationOperation(() => persistCreatedInvitation(item, id))
+    .finally(() => pendingInvitationSaves.delete(id));
+  pendingInvitationSaves.set(id, save);
+  return save;
+}
+
+async function persistCreatedInvitation(item, id) {
+  const existing = state.invitations.find((invitation) => invitation.id === id);
+  if (existing?.syncedToDb === true) return existing;
+
   const now = new Date();
-  const record = {
-    id: `inv_${now.getTime()}_${Math.random().toString(36).slice(2, 6)}`,
+  const record = existing || {
+    id,
     side: item.side === 'groom' ? 'groom' : 'bride',
     guestName: String(item.guestName || '').trim(),
     inviter: String(item.inviter || '').trim(),
@@ -1340,23 +1718,17 @@ export async function recordCreatedInvitation(item) {
     songArtist: item.songArtist || 'Lana Del Rey',
     url: String(item.url || '').trim(),
     createdAt: now.toISOString(),
-    createdDisplay: now.toLocaleDateString('vi-VN', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
+    createdDisplay: formatViDateTime(now),
     syncedToDb: false,
   };
 
-  const optimistic = [record, ...state.invitations].slice(0, 5000);
-  saveLocalJson(LS_INVITATIONS_KEY, optimistic);
-  setState({ invitations: optimistic });
+  if (!existing) {
+    acceptInvitations([record, ...state.invitations].slice(0, 5000));
+  }
 
   let savedToDb = false;
+  let res = null;
   try {
-    let res;
     try {
       res = await adminRequest(api.post('/api/cms/invitations', record, adminOptions()));
     } catch (error) {
@@ -1372,40 +1744,55 @@ export async function recordCreatedInvitation(item) {
     savedToDb = false;
   }
 
-  if (savedToDb) {
-    const serverInviter = res?.data?.invitation?.inviter || record.inviter;
-    const confirmedList = state.invitations.map((x) =>
-      x.id === record.id ? { ...x, inviter: serverInviter, syncedToDb: true } : x
-    );
-    saveLocalJson(LS_INVITATIONS_KEY, confirmedList);
-    setState({ invitations: confirmedList });
-    setCachedVerifiedInvitation(
-      {
-        side: record.side,
-        guestName: record.guestName,
-        inviterName: serverInviter,
-        lang: record.lang,
-        songId: record.songId,
-      },
-      true
-    );
-  }
+  if (!savedToDb) return { ...record, syncedToDb: false };
 
-  return { ...record, syncedToDb: savedToDb };
+  const saved = normalizeInvitationRecord({ ...record, ...res.data.invitation, syncedToDb: true });
+  acceptInvitations(state.invitations.map((invitation) => invitation.id === id ? saved : invitation));
+  return saved;
 }
 
-export async function deleteCreatedInvitation(id) {
-  await adminRequest(api.delete(`/api/cms/invitations/${encodeURIComponent(id)}`, adminOptions()));
-  const updated = state.invitations.filter((x) => String(x.id) !== String(id));
-  saveLocalJson(LS_INVITATIONS_KEY, updated);
-  setState({ invitations: updated });
+export function deleteSelectedInvitations(side, ids, adminPin = '') {
+  return queueInvitationOperation(async () => {
+    const selected = new Set(ids.map(String));
+    const extra = adminPin ? { 'X-Admin-Pin': String(adminPin).trim() } : undefined;
+    const { data } = await adminRequest(api.post(
+      '/api/cms/invitations/delete', { side, ids: [...selected] }, adminOptions(undefined, extra)
+    ));
+    if (data?.success !== true || data.persistent !== true) {
+      throw new Error('Máy chủ chưa xác nhận xóa thiệp.');
+    }
+    acceptInvitations(state.invitations.filter((item) => item.side !== side || !selected.has(String(item.id))));
+    return data;
+  });
 }
 
-export async function clearCreatedInvitations(side = '') {
-  await adminRequest(api.delete('/api/cms/invitations', adminOptions(side ? { side } : {})));
-  const updated = side ? state.invitations.filter((x) => x.side !== side) : [];
-  saveLocalJson(LS_INVITATIONS_KEY, updated);
-  setState({ invitations: updated });
+export function updateCreatedInvitation(id, side, details) {
+  return queueInvitationOperation(async () => {
+    const key = String(id);
+    const existing = state.invitations.find((item) => String(item.id) === key && item.side === side);
+    if (existing?.syncedToDb === false) {
+      const saved = await persistCreatedInvitation(existing, key);
+      if (!saved.syncedToDb) throw new Error('Chưa đồng bộ được thiệp để chỉnh sửa.');
+    }
+    const { data } = await adminRequest(api.put(
+      `/api/cms/invitations/${encodeURIComponent(key)}`, { ...details, side }, adminOptions()
+    ));
+    const saved = data?.invitation;
+    if (data?.success !== true || data.persistent !== true || String(saved?.id) !== key || saved.side !== side) {
+      throw new Error('Máy chủ chưa xác nhận thay đổi thiệp.');
+    }
+    const invitation = normalizeInvitationRecord({ ...existing, ...saved, syncedToDb: true });
+    acceptInvitations(state.invitations.map((item) => String(item.id) === key && item.side === side ? invitation : item));
+    return invitation;
+  });
+}
+
+export function clearCreatedInvitations(side = '', adminPin = '') {
+  return queueInvitationOperation(async () => {
+    const extra = adminPin ? { 'X-Admin-Pin': String(adminPin).trim() } : undefined;
+    await adminRequest(api.delete('/api/cms/invitations', adminOptions(side ? { side } : {}, extra)));
+    acceptInvitations(side ? state.invitations.filter((item) => item.side !== side) : []);
+  });
 }
 
 export async function importRsvpConfirmations() {
@@ -1424,18 +1811,65 @@ export async function retryRsvpDelivery() {
   return data;
 }
 
-export async function deleteRsvpConfirmation(id) {
-  const { data } = await adminRequest(api.delete(`/api/rsvp/${encodeURIComponent(id)}`, adminOptions()));
+export async function deleteRsvpConfirmation(id, adminPin = '') {
+  const extra = adminPin ? { 'X-Admin-Pin': String(adminPin).trim() } : undefined;
+  const { data } = await adminRequest(
+    api.delete(`/api/rsvp/${encodeURIComponent(id)}`, adminOptions(undefined, extra))
+  );
   if (data?.success !== true) throw new Error('Không xóa được xác nhận tham dự.');
   rsvpRead += 1;
   setState({ rsvps: state.rsvps.filter((row) => String(row.id) !== String(id)) });
 }
 
-export async function clearRsvpConfirmations(invitationType = '') {
-  const { data } = await adminRequest(api.delete('/api/rsvp', adminOptions(invitationType ? { invitationType } : {})));
+export async function clearRsvpConfirmations(invitationType = '', adminPin = '', ids = null) {
+  const extra = adminPin ? { 'X-Admin-Pin': String(adminPin).trim() } : undefined;
+  let data;
+  if (Array.isArray(ids) && ids.length > 0) {
+    const res = await adminRequest(
+      api.post(
+        '/api/rsvp/delete',
+        { ids, invitationType: invitationType || undefined },
+        adminOptions(undefined, extra)
+      )
+    );
+    data = res.data;
+  } else {
+    const res = await adminRequest(
+      api.delete('/api/rsvp', adminOptions(invitationType ? { invitationType } : {}, extra))
+    );
+    data = res.data;
+  }
   if (data?.success !== true) throw new Error('Không xóa được danh sách xác nhận tham dự.');
   rsvpRead += 1;
-  setState({ rsvps: invitationType ? state.rsvps.filter((row) => row.invitationType !== invitationType) : [] });
+  if (Array.isArray(ids) && ids.length > 0) {
+    const idSet = new Set(ids.map((item) => String(item)));
+    setState({ rsvps: state.rsvps.filter((row) => !idSet.has(String(row.id))) });
+  } else {
+    setState({
+      rsvps: invitationType ? state.rsvps.filter((row) => row.invitationType !== invitationType) : [],
+    });
+  }
+}
+
+export async function trackGuestInvitationView({ side = 'bride', inviteId = '', guestName = '' } = {}) {
+  // Never count views from a browser logged in as Admin or inside Admin preview iframe
+  if (isPreviewIframe || readAdminSession()) {
+    return { counted: false, skippedAdmin: true };
+  }
+  const cleanId = String(inviteId || '').trim();
+  const cleanGuest = String(guestName || '').trim();
+  if (!cleanId && !cleanGuest) return { counted: false };
+
+  try {
+    const { data } = await api.post('/api/cms/track-view', {
+      side: side === 'groom' ? 'groom' : 'bride',
+      inviteId: cleanId,
+      guestName: cleanGuest,
+    });
+    return data || { counted: false };
+  } catch {
+    return { counted: false };
+  }
 }
 
 export function useCmsStore() {

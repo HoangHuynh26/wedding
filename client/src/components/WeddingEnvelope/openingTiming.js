@@ -5,6 +5,10 @@ export const NAMES_CREST_DELAY_MS = OPENING_CLIMAX_MS - WRAP_CLEAR_MS;
 const OPENING_AUDIO_GRACE_MS = 2000;
 const REDUCED_OPENING_AUDIO_GRACE_MS = 1500;
 
+export function openingRevealDeadlineMs(reducedMotion) {
+  return reducedMotion ? REDUCED_OPENING_AUDIO_GRACE_MS : WRAP_CLEAR_MS + OPENING_AUDIO_GRACE_MS;
+}
+
 export function getOpeningCatchUpTime({ elapsedMs, seconds, startSec, climaxSec }) {
   if (climaxSec === null || elapsedMs >= WRAP_CLEAR_MS + OPENING_AUDIO_GRACE_MS) return null;
 
@@ -20,8 +24,7 @@ export function shouldRevealNames({ elapsedMs, reducedMotion, playback }) {
   const minDelay = reducedMotion ? 0 : WRAP_CLEAR_MS;
   if (elapsedMs < minDelay) return false;
 
-  const gracePeriod = reducedMotion ? REDUCED_OPENING_AUDIO_GRACE_MS : OPENING_AUDIO_GRACE_MS;
-  if (elapsedMs >= minDelay + gracePeriod || playback.status === 'failed') return true;
+  if (elapsedMs >= openingRevealDeadlineMs(reducedMotion) || playback.status === 'failed') return true;
 
   const cueLeadSec = reducedMotion ? 0 : NAMES_CREST_DELAY_MS / 1000;
   return playback.status === 'playing' &&

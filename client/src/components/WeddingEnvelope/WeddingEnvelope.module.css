@@ -26,10 +26,11 @@
   overflow: hidden;
 }
 
-/* Never expose the inner organza bow / silk veil while the outer envelope is still sealed (e.g. on page reload) */
-.experience[data-phase='sealed'] .silkVeilSystem {
+/* Hide the inner organza bow & silk veil ONLY while the outer envelope images are still loading;
+   once data-envelope-ready='true', keep .silkVeilSystem visible behind .envelopeShell::before
+   so iOS Safari / Zalo WKWebView decodes & GPU-composites the silk curtain + bow BEFORE tapping Open */
+.experience[data-phase='sealed'][data-envelope-ready='false'] .silkVeilSystem {
   opacity: 0;
-  visibility: hidden;
 }
 
 .wrap {
@@ -46,6 +47,16 @@
   pointer-events: none;
   perspective: 1400px;
   perspective-origin: 50% 46%;
+}
+
+/* Solid dusty-mauve backing inside .envelopeShell while sealed so zero pixels of the pre-composited
+   silk veil or bow behind it can ever peek through before opening begins */
+.experience[data-phase='sealed'] .envelopeShell::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse at 50% 48%, #ded3dd 0%, #cfc1ce 62%, #c0b1bf 100%);
 }
 
 .experience[data-phase='sealed'][data-envelope-ready='false'] .envelopeShell {
@@ -180,6 +191,10 @@
   display: grid;
   place-items: center;
   animation: sealSubtlePulse 3.6s ease-in-out infinite;
+}
+
+.experience[data-can-open='false'] .waxSealWrap {
+  animation-play-state: paused;
 }
 
 .waxSealImg {
@@ -385,35 +400,62 @@
 
 .tapHint {
   position: absolute;
-  bottom: max(2rem, calc(env(safe-area-inset-bottom) + 1.25rem));
+  bottom: max(1.8rem, calc(env(safe-area-inset-bottom) + 1.15rem));
   left: 50%;
   transform: translateX(-50%);
   z-index: 12;
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: clamp(0.45rem, 1svh, 0.7rem) clamp(1.15rem, 2.2vw, 1.75rem);
+  justify-content: center;
+  gap: 0.5rem;
+  max-width: calc(100% - 2rem);
+  padding: clamp(0.44rem, 0.95svh, 0.65rem) clamp(1rem, 2.8vw, 1.5rem);
   border-radius: 999px;
-  background: rgba(69, 62, 75, 0.38);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 250, 254, 0.32);
-  color: #f8f4f8;
+  background: rgba(68, 59, 74, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 250, 254, 0.36);
+  box-shadow: 0 6px 20px rgba(42, 32, 44, 0.16);
+  color: #fbf7fb;
   font-family: var(--font-sans);
-  font-size: clamp(0.68rem, min(1.5vw, 1.45svh), 0.88rem);
+  font-size: clamp(0.68rem, min(2.6vw, 1.45svh), 0.82rem);
   font-weight: 500;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
+  transition: opacity 180ms ease, background 220ms ease;
   animation: hintFloat 2.8s ease-in-out infinite;
+}
+
+.tapHint[data-loading='true'] {
+  animation: none;
+  background: rgba(68, 59, 74, 0.56);
 }
 
 .tapHintDot {
   width: 4px;
   height: 4px;
+  flex-shrink: 0;
   border-radius: 50%;
-  background: rgba(255, 248, 254, 0.85);
+  background: rgba(255, 248, 254, 0.88);
+}
+
+.loadingSpinner {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.6px solid rgba(255, 248, 254, 0.32);
+  border-top-color: #ffffff;
+  animation: spinnerSpin 0.8s linear infinite;
+}
+
+@keyframes spinnerSpin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @keyframes hintFloat {
@@ -440,7 +482,7 @@
 }
 
 @media (hover: hover) {
-  .folioStage:hover .waxSealImg {
+  .experience[data-can-open='true'] .folioStage:hover .waxSealImg {
     transform: scale(1.045);
     filter:
       drop-shadow(-6px 16px 22px rgba(24, 15, 22, 0.7))
@@ -459,10 +501,11 @@
 .guestBadge { transition: opacity 160ms ease; }
 .guestBadgeHidden { opacity: 0; }
 .experience[data-phase='opening'] .guestBadge,
-.experience[data-phase='opening'] .envelopeSparkles {
+.experience[data-phase='opening'] .envelopeSparkles,
+.experience[data-phase='opening'] .tapHint {
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .waxSealWrap, .risingParticle, .risingStarCore, .risingOrbCore, .petalSatinSheen { animation: none; }
+  .waxSealWrap, .risingParticle, .risingStarCore, .risingOrbCore, .petalSatinSheen, .tapHint { animation: none; }
   .paperPocket, .topFlapPivot { transition: none; }
 }

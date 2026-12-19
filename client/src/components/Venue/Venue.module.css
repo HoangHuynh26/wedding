@@ -61,22 +61,24 @@
 
 .regionCaps {
   width: 100%;
-  margin: 0 0 1.65rem;
+  max-width: 430px;
+  margin: 0 auto 1.65rem;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 0.28rem;
   font-family: var(--font-sans);
-  font-size: clamp(0.74rem, 3.32vw, 0.92rem);
-  font-size: clamp(0.74rem, 3.45cqi, 0.94rem);
+  font-size: clamp(0.74rem, 3.32vw, 0.9rem);
+  font-size: clamp(0.74rem, 3.4cqi, 0.9rem);
   font-weight: 500;
-  letter-spacing: clamp(0.08em, 0.95cqi, 0.15em);
-  line-height: 1.5;
+  letter-spacing: clamp(0.08em, 0.95cqi, 0.14em);
+  line-height: 1.55;
   text-transform: uppercase;
   color: #63596d;
 }
 
 :global(html[lang="zh-CN"]) .regionCaps {
+  max-width: 460px;
   font-family: 'Noto Serif SC', 'Noto Sans SC', serif;
   font-size: clamp(1rem, 4.3cqi, 1.18rem);
   font-weight: 500;
@@ -88,6 +90,23 @@
 .regionLine {
   display: block;
   width: 100%;
+  text-wrap: balance;
+}
+
+.regionClause {
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .regionClause {
+    white-space: normal;
+  }
+}
+
+.regionClauseWrap {
+  display: inline;
 }
 
 /* Embedded Interactive Google Map Card with Slide-Up & Shimmer Lazy Loading */

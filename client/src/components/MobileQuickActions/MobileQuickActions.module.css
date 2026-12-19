@@ -117,8 +117,8 @@
   position: fixed;
   bottom: 70px;
   left: 14px;
-  width: 290px;
-  max-width: calc(100vw - 28px);
+  width: 348px;
+  max-width: calc(100vw - 24px);
   z-index: 1001;
   background: #ffffff;
   border-radius: 16px;
@@ -170,18 +170,10 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border-radius: 12px;
   background: #ffffff;
   border: 1px solid rgba(78, 68, 88, 0.16);
-  text-decoration: none;
-  transition: all 0.2s ease;
-}
-
-.contactItem:active {
-  background: #e5dde6;
-  border-color: #6b7084;
-  transform: scale(0.98);
 }
 
 .contactAvatarCol {
@@ -221,18 +213,51 @@
   letter-spacing: 0.04em;
 }
 
-.callBadge {
+.contactActions {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.callBadge,
+.zaloBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-height: 30px;
   padding: 5px 10px;
   border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: transform 0.18s ease, filter 0.18s ease, box-shadow 0.18s ease;
+}
+
+.callBadge {
   background: #61667a;
   color: #f6f2f6;
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  flex-shrink: 0;
+}
+
+.zaloBadge {
+  background: linear-gradient(135deg, #0b74ff 0%, #005be0 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 96, 230, 0.22);
+}
+
+.callBadge:hover,
+.zaloBadge:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+}
+
+.callBadge:active,
+.zaloBadge:active {
+  transform: scale(0.96);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -329,6 +354,6 @@
     left: auto;
     right: 20px;
     bottom: 244px;
-    width: 310px;
+    width: 356px;
   }
 }

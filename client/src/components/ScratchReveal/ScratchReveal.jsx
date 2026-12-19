@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Pointer } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { DEFAULT_MEDIA_SLOTS } from '../../store/cmsStore';
 import weddingConfig from '../../config/weddingConfig';
 import styles from './ScratchReveal.module.css';
 
@@ -315,18 +315,22 @@ export default function ScratchReveal() {
       {/* Photorealistic 3D Hand-Set Crystal Rhinestone & Pearl Frame directly on the main Mother-of-Pearl background */}
       <div className={styles.jeweledStage}>
         <img
-          src={media?.jeweled_frame?.src || '/mauve-theme/jeweled-frame-cutout.webp?v=4'}
+          src={media?.jeweled_frame?.src || DEFAULT_MEDIA_SLOTS.jeweled_frame.src}
           alt=""
           className={styles.jeweledFrameImg}
           loading="eager"
           decoding="async"
         />
 
-        {/* Delicate subtle starlight diamond glints over select crystal facets */}
+        {/* Highlights sit on the lit facets of the larger stones. */}
         <span className={`${styles.crystalGlint} ${styles.glint1}`} aria-hidden="true" />
         <span className={`${styles.crystalGlint} ${styles.glint2}`} aria-hidden="true" />
+        <span className={`${styles.crystalGlint} ${styles.topRightGlint}`} aria-hidden="true" />
         <span className={`${styles.crystalGlint} ${styles.glint3}`} aria-hidden="true" />
         <span className={`${styles.crystalGlint} ${styles.glint4}`} aria-hidden="true" />
+        <span className={`${styles.crystalGlint} ${styles.bottomLeftGlint}`} aria-hidden="true" />
+        <span className={`${styles.crystalGlint} ${styles.glint5}`} aria-hidden="true" />
+        <span className={`${styles.crystalGlint} ${styles.glint6}`} aria-hidden="true" />
 
         {/* Sculpted 3D Double-Bezel Oval Cameo Medallion */}
         <div className={`${styles.ovalOuterRing} ${isRevealed ? styles.ovalRevealed : ''}`}>
@@ -377,42 +381,75 @@ export default function ScratchReveal() {
               onPointerCancel={handlePointerUp}
             />
 
-            {/* Minimalist Animated Back-and-Forth Swipe Gesture Icon (Zero Text) */}
+            {/* Couture Zig-Zag Foil Scratch Shimmer Trail + Champagne-Gold Pearl Coin + Delicate Prompt */}
             <div
               className={`${styles.swipeHintOverlay} ${(hasScratched || isRevealed) ? styles.swipeHintHidden : ''}`}
               aria-hidden="true"
             >
-              <svg
-                className={styles.swipeArrowsSvg}
-                viewBox="0 0 88 26"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <path
-                  d="M14 16 Q44 6 74 16"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeDasharray="2.5 3.5"
-                />
-                <path
-                  d="M21 10.5 L12.5 16.2 L22 19.8"
-                  stroke="currentColor"
-                  strokeWidth="1.45"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M67 10.5 L75.5 16.2 L66 19.8"
-                  stroke="currentColor"
-                  strokeWidth="1.45"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              <div className={styles.swipeHandTrack}>
-                <span className={styles.swipeTouchHalo} />
-                <Pointer size={32} strokeWidth={1.35} className={styles.swipeHandIcon} />
+              <div className={styles.scratchMotionBox}>
+                <svg
+                  className={styles.scratchZigzagSvg}
+                  viewBox="0 0 108 54"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <defs>
+                    <linearGradient id="scratch-gold-trail" x1="16" y1="10" x2="92" y2="44" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stopColor="#fffaf2" stopOpacity="0.95" />
+                      <stop offset="48%" stopColor="#ebd8b7" stopOpacity="0.98" />
+                      <stop offset="100%" stopColor="#8a7288" stopOpacity="0.88" />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Soft debossed guide groove on the pearl foil */}
+                  <path
+                    d="M 22 14 C 44 10, 66 9, 84 12 C 66 21, 42 29, 24 37 C 46 34, 68 33, 86 36"
+                    stroke="rgba(88, 72, 92, 0.2)"
+                    strokeWidth="6.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M 22 14 C 44 10, 66 9, 84 12 C 66 21, 42 29, 24 37 C 46 34, 68 33, 86 36"
+                    stroke="rgba(255, 252, 255, 0.45)"
+                    strokeWidth="1.2"
+                    strokeDasharray="2.5 4"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Live animated zig-zag scratch shimmer stroke */}
+                  <path
+                    className={styles.scratchTrailStroke}
+                    pathLength="100"
+                    d="M 22 14 C 44 10, 66 9, 84 12 C 66 21, 42 29, 24 37 C 46 34, 68 33, 86 36"
+                    stroke="url(#scratch-gold-trail)"
+                    strokeWidth="7.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+
+                {/* Champagne-gold & pearl coin stylus with starlight diamond glint gliding along the Z-path */}
+                <div className={styles.scratchCoinPuck}>
+                  <span className={styles.scratchCoinRipple} />
+                  <span className={styles.scratchCoinDisc}>
+                    <span className={styles.scratchCoinSparkle} />
+                  </span>
+                </div>
+              </div>
+
+              <div className={styles.scratchPromptText}>
+                <span className={styles.scratchPromptLine}>
+                  {t.scratch?.promptLine1 || 'Cào nhẹ để'}
+                </span>
+                <span className={styles.scratchPromptLine}>
+                  {t.scratch?.promptLine2 || 'mở ảnh cưới'}
+                </span>
+                <span className={styles.scratchOrnamentRule}>
+                  <i />
+                  ✦
+                  <i />
+                </span>
               </div>
             </div>
           </div>

@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import Contact from '../../components/Contact/Contact';
 import Countdown from '../../components/Countdown/Countdown';
+import countdownPlaqueUrl from '../../components/Countdown/countdown-plaque.webp';
 import CursorEffect from '../../components/CursorEffect/CursorEffect';
 import Footer from '../../components/Footer/Footer';
 import FormalInvitation from '../../components/FormalInvitation/FormalInvitation';
@@ -13,23 +15,39 @@ import RSVP from '../../components/RSVP/RSVP';
 import ScratchReveal from '../../components/ScratchReveal/ScratchReveal';
 import Venue from '../../components/Venue/Venue';
 import WeddingEnvelope from '../../components/WeddingEnvelope/WeddingEnvelope';
-import { NAMES_CREST_DELAY_MS, shouldRevealNames } from '../../components/WeddingEnvelope/openingTiming';
+import {
+  NAMES_CREST_DELAY_MS,
+  openingRevealDeadlineMs,
+  shouldRevealNames,
+} from '../../components/WeddingEnvelope/openingTiming';
 import WeddingHero from '../../components/WeddingHero/WeddingHero';
 import WeddingSchedule from '../../components/WeddingSchedule/WeddingSchedule';
 import { schedulePaper, scheduleVelvet } from '../../components/WeddingSchedule/scheduleCurtains';
 import weddingConfig from '../../config/weddingConfig';
 import { useAudio } from '../../context/AudioContext';
 import { useLanguage } from '../../context/LanguageContext';
-import useInvitationParams from '../../hooks/useInvitationParams';
+import useInvitationParams, { VerifiedGuestNameContext } from '../../hooks/useInvitationParams';
 import {
-  isCachedVerifiedInvitation,
+  DEFAULT_MEDIA_SLOTS,
+  getCachedVerifiedInvitation,
+  trackGuestInvitationView,
   verifyGuestInvitation,
 } from '../../store/cmsStore';
-import { validateInvitationSearch } from '../../utils/invitationCodec';
+import { replaceInvitationDetails, validateInvitationSearch } from '../../utils/invitationCodec';
+import { albumPhotoSrcSet, fullWeddingPhotoUrl } from '../../utils/weddingPhotos';
 import NotFound from '../NotFound/NotFound';
 import './Home.css';
 
 const motionPreference = '(prefers-reduced-motion: reduce)';
+
+function isTouchPhoneOrIpad() {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIpadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  const isTouchUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches;
+  return Boolean(isTouchUa || isIpadOs || (isCoarsePointer && window.innerWidth <= 1366));
+}
 const sectionIds = new Set([
   'hero',
   'countdown',
@@ -46,14 +64,26 @@ const sectionIds = new Set([
 ]);
 
 export default function WeddingExperience() {
-  const { pathname, search, hash } = useLocation();
+  const { pathname, search, hash, state: locationState } = useLocation();
+  const navigate = useNavigate();
   const { playOpeningAudio, getOpeningPlayback } = useAudio();
-  const { themeConfig, media, side, hydrationSettled, hasCachedDbSettings } = useLanguage();
+  const {
+    t,
+    themeConfig,
+    media,
+    galleryPhotos,
+    side,
+    sectionVisibility,
+    effectivePlaylist,
+    hydrationSettled,
+    hasCachedDbSettings,
+  } = useLanguage();
   const {
     guestName,
     inviterName,
     songId,
     lang: urlLang,
+    inviteId,
   } = useInvitationParams();
   const activeTheme = themeConfig || weddingConfig.theme;
   const themeStyle = {
@@ -64,7 +94,19 @@ export default function WeddingExperience() {
     '--wedding-gold': activeTheme.gold,
     '--wedding-slate': activeTheme.slate,
   };
-  const isQueryValid = validateInvitationSearch(search, weddingConfig.playlist).isValid;
+  const isPreviewEmbed =
+    typeof window !== 'undefined' &&
+    window.self !== window.top &&
+    new URLSearchParams(search).get('preview') === '1';
+  const isPersonalizedLink = !isPreviewEmbed && Boolean(guestName || inviterName || inviteId);
+  const currentPlaylist = effectivePlaylist?.length ? effectivePlaylist : weddingConfig.playlist;
+  // Issued links can contain older songs. The database verifies their stored details.
+  const queryValidation = validateInvitationSearch(search, isPersonalizedLink ? [] : currentPlaylist);
+  const isWaitingForCustomSongHydration =
+    !queryValidation.isValid &&
+    !hydrationSettled &&
+    ['music', 'song', 'track'].includes(String(queryValidation.invalidKey || '').toLowerCase());
+  const isQueryValid = queryValidation.isValid || isWaitingForCustomSongHydration;
   const fragment = hash.slice(1);
   const pathSegments = pathname.replace(/^\/|\/$/g, '').split('/');
   const lastSegment = pathSegments[pathSegments.length - 1] || '';
@@ -74,65 +116,63 @@ export default function WeddingExperience() {
         ? lastSegment
         : '');
 
-  const isPreviewEmbed =
-    typeof window !== 'undefined' &&
-    window.self !== window.top &&
-    new URLSearchParams(search).get('preview') === '1';
+  const requiresGuestDbVerification = isQueryValid && isPersonalizedLink;
 
-  const requiresGuestDbVerification =
-    isQueryValid && !isPreviewEmbed && Boolean(guestName || inviterName);
-
-  const [guestDbState, setGuestDbState] = useState(() => {
-    if (!requiresGuestDbVerification) return 'valid';
-    return isCachedVerifiedInvitation({
-      side,
-      guestName,
-      inviterName,
-      lang: urlLang,
-      songId,
-    })
-      ? 'valid'
-      : 'checking';
-  });
+  const verificationParams = useMemo(
+    () => ({ side, guestName, inviterName, lang: urlLang, songId, inviteId }),
+    [side, guestName, inviterName, urlLang, songId, inviteId]
+  );
+  const [verification, setVerification] = useState(null);
+  const verifiedInvitation = requiresGuestDbVerification && verification?.params === verificationParams
+    ? verification.result : null;
+  const currentDetails = verifiedInvitation?.invitation;
+  const detailsChanged = currentDetails && (
+    currentDetails.guestName !== guestName || currentDetails.inviter !== inviterName ||
+    currentDetails.lang !== urlLang || currentDetails.songId !== songId
+  );
+  const updatedSearch = detailsChanged ? replaceInvitationDetails(search, currentDetails) : search;
+  const isUpdatingLink = updatedSearch !== search;
+  let guestDbState = 'valid';
+  if (requiresGuestDbVerification) {
+    if (!verifiedInvitation || isUpdatingLink) guestDbState = 'checking';
+    else guestDbState = verifiedInvitation.valid ? 'valid' : 'invalid';
+  }
 
   useEffect(() => {
-    if (!requiresGuestDbVerification) {
-      setGuestDbState('valid');
-      return undefined;
+    if (isUpdatingLink) {
+      navigate({ pathname, search: updatedSearch, hash }, { replace: true, state: locationState });
     }
+  }, [isUpdatingLink, pathname, updatedSearch, hash, locationState, navigate]);
+
+  useEffect(() => {
+    if (!requiresGuestDbVerification) return undefined;
 
     let cancelled = false;
-    const cachedValid = isCachedVerifiedInvitation({
-      side,
-      guestName,
-      inviterName,
-      lang: urlLang,
-      songId,
-    });
-    setGuestDbState(cachedValid ? 'valid' : 'checking');
+    const acceptVerification = (result) => {
+      if (!cancelled) setVerification({ params: verificationParams, result });
+    };
 
-    verifyGuestInvitation({
-      side,
-      guestName,
-      inviterName,
-      lang: urlLang,
-      songId,
-    })
-      .then((valid) => {
-        if (!cancelled) {
-          setGuestDbState(valid ? 'valid' : 'invalid');
-        }
-      })
-      .catch(() => {
-        if (!cancelled && !cachedValid) {
-          setGuestDbState('invalid');
-        }
-      });
+    verifyGuestInvitation(verificationParams)
+      .then(acceptVerification)
+      .catch(() => acceptVerification(getCachedVerifiedInvitation(verificationParams) || { valid: false }));
 
     return () => {
       cancelled = true;
     };
-  }, [requiresGuestDbVerification, side, guestName, inviterName, urlLang, songId]);
+  }, [requiresGuestDbVerification, verificationParams]);
+
+  // Count guest view once per visit for personalized invitations (never counts Admin or preview iframe)
+  const trackedViewKeyRef = useRef('');
+  useEffect(() => {
+    if (isPreviewEmbed || !isQueryValid || guestDbState !== 'valid') return;
+    const cleanId = String(inviteId || '').trim();
+    const cleanGuest = String(guestName || '').trim();
+    if (!cleanId && !cleanGuest) return;
+    const viewKey = `${side}|${cleanId}|${cleanGuest}`;
+    if (trackedViewKeyRef.current === viewKey) return;
+    trackedViewKeyRef.current = viewKey;
+    void trackGuestInvitationView({ side, inviteId: cleanId, guestName: cleanGuest });
+  }, [isPreviewEmbed, isQueryValid, guestDbState, side, inviteId, guestName]);
 
   const [phase, setPhase] = useState(() => (destination || isPreviewEmbed ? 'open' : 'sealed'));
   const [belowFoldMounted, setBelowFoldMounted] = useState(() =>
@@ -257,31 +297,182 @@ export default function WeddingExperience() {
     };
   }, [locked]);
 
-  // Preload & decode critical below-the-fold images as soon as the envelope starts opening
-  // so every section renders instantly with zero scroll lag or pop-in flash
+  // Preload & GPU-decode the silk curtain, bow, hero card, web fonts, and ALL core invitation sections
+  // IMMEDIATELY on mount (while sealed) and hold strong Image references so iOS Safari / Zalo WKWebView
+  // never evicts decoded textures and never lets a fast tap open a half-loaded card.
+  const preloadedImagesRef = useRef(new Map());
+  const [heroCardReady, setHeroCardReady] = useState(() => Boolean(isPreviewEmbed));
+  const [veilLayersReady, setVeilLayersReady] = useState(() => Boolean(isPreviewEmbed));
+  const [coreAssetsReady, setCoreAssetsReady] = useState(() => Boolean(isPreviewEmbed));
+  const [assetProgress, setAssetProgress] = useState(() => (isPreviewEmbed ? 100 : 10));
+
+  const handleHeroReady = useCallback(() => setHeroCardReady(true), []);
+  const handleLayersReadyChange = useCallback((ready) => setVeilLayersReady(Boolean(ready)), []);
+
   useEffect(() => {
-    if (phase === 'sealed') return undefined;
-    const criticalAssets = [
-      media?.formal_photo?.src || weddingConfig.formalPhoto || '/photos/tuan-0992.webp',
-      media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp',
-      media?.jeweled_frame?.src || '/mauve-theme/jeweled-frame-cutout.webp?v=4',
-      media?.schedule_paper?.src || schedulePaper,
-      media?.schedule_velvet?.src || scheduleVelvet,
-      media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp',
-    ];
-    const imgs = criticalAssets.map((src) => {
+    if (isPreviewEmbed || heroCardReady) return undefined;
+    const fallback = window.setTimeout(() => setHeroCardReady(true), 7000);
+    return () => window.clearTimeout(fallback);
+  }, [isPreviewEmbed, heroCardReady]);
+
+  useEffect(() => {
+    if (isPreviewEmbed) {
+      setCoreAssetsReady(true);
+      setAssetProgress(100);
+      return undefined;
+    }
+
+    let cancelled = false;
+    const cache = preloadedImagesRef.current;
+
+    const preloadAndDecode = (src, srcSet = '', timeoutMs = 7000) => {
+      if (!src) return Promise.resolve();
+      const cacheKey = srcSet ? `${src}|${srcSet}` : src;
+      const existing = cache.get(cacheKey);
+      if (existing) return existing.promise;
+
       const img = new Image();
       img.decoding = 'async';
-      img.src = src;
-      if (typeof img.decode === 'function') {
-        img.decode().catch(() => {});
-      }
-      return img;
-    });
-    return () => {
-      imgs.length = 0;
+
+      const promise = new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(finish, timeoutMs);
+
+        const onLoaded = () => {
+          if (typeof img.decode === 'function' && img.naturalWidth > 0) {
+            img.decode().then(finish, finish);
+          } else {
+            finish();
+          }
+        };
+
+        img.onload = onLoaded;
+        img.onerror = finish;
+        if (srcSet) img.srcset = srcSet;
+        img.src = src;
+
+        if (img.complete && img.naturalWidth > 0) {
+          onLoaded();
+        }
+      });
+
+      cache.set(cacheKey, { img, promise });
+      return promise;
     };
-  }, [phase]);
+
+    const isWideAspect =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(min-aspect-ratio: 105/100)').matches;
+    const isTabletAspect =
+      typeof window !== 'undefined' &&
+      !isWideAspect &&
+      window.matchMedia?.('(min-aspect-ratio: 62/100)').matches;
+    const isWideViewport =
+      typeof window !== 'undefined' && window.innerWidth >= 768;
+
+    const activeHeroSrc = isWideAspect
+      ? media?.hero_card_bg_wide?.src || '/mauve-theme/embossed-rose-card-wide.webp?v=6'
+      : isTabletAspect
+        ? media?.hero_card_bg_tablet?.src || '/mauve-theme/embossed-rose-card-tablet.webp?v=6'
+        : media?.hero_card_bg?.src || '/mauve-theme/embossed-rose-card.webp?v=7';
+
+    const activePocketSrc = isWideAspect
+      ? media?.envelope_pocket_wide?.src || '/mauve-theme/petal-envelope-wide.webp?v=4'
+      : media?.envelope_pocket?.src || '/mauve-theme/petal-envelope.webp?v=4';
+
+    const activeFlapSrc = isWideAspect
+      ? media?.envelope_flap_wide?.src || '/mauve-theme/petal-flap-top-wide.webp?v=4'
+      : media?.envelope_flap?.src || '/mauve-theme/petal-flap-top.webp?v=4';
+
+    const activeFooterSrc = isWideViewport
+      ? media?.footer_velvet_wide?.src || '/mauve-theme/footer-velvet-wide.webp'
+      : media?.footer_velvet_mobile?.src || '/mauve-theme/footer-velvet-mobile.webp';
+
+    const sourceGallery = Array.isArray(galleryPhotos) ? galleryPhotos : weddingConfig.gallery || [];
+    const initialSlides = sourceGallery
+      .slice(0, 3)
+      .filter((p) => p && p.src)
+      .map((p) => ({
+        src: fullWeddingPhotoUrl(p.src),
+        srcSet: albumPhotoSrcSet(p.src) || '',
+      }));
+
+    const assetSpecs = [
+      { src: activePocketSrc },
+      { src: activeFlapSrc },
+      { src: media?.wax_seal?.src || '/mauve-theme/wax-seal-hh.webp?v=4' },
+      { src: media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp' },
+      { src: '/mauve-theme/silk-organza-bow.webp?v=4' },
+      { src: activeHeroSrc },
+      { src: countdownPlaqueUrl },
+      { src: '/mauve-theme/curtain-wall-tile.webp' },
+      { src: media?.formal_photo?.src || weddingConfig.formalPhoto || '/photos/tuan-0992.webp' },
+      { src: media?.couple_photo?.src || weddingConfig.couplePhoto || '/photos/tuan-1515.webp' },
+      { src: media?.jeweled_frame?.src || DEFAULT_MEDIA_SLOTS.jeweled_frame.src },
+      { src: '/mauve-theme/mother-of-pearl-jeweled.webp' },
+      { src: media?.schedule_paper?.src || schedulePaper },
+      { src: media?.schedule_velvet?.src || scheduleVelvet },
+      { src: activeFooterSrc },
+      ...initialSlides,
+    ];
+
+    const fontsTask =
+      typeof document !== 'undefined' && document.fonts?.ready
+        ? Promise.race([
+            document.fonts.ready.catch(() => {}),
+            new Promise((r) => window.setTimeout(r, 4000)),
+          ])
+        : Promise.resolve();
+
+    const hasPendingAsset = assetSpecs.some(({ src, srcSet }) => {
+      if (!src) return false;
+      const key = srcSet ? `${src}|${srcSet}` : src;
+      return !cache.has(key);
+    });
+    if (hasPendingAsset) {
+      setCoreAssetsReady(false);
+    }
+
+    const totalTasks = assetSpecs.length + 1;
+    let completedTasks = 0;
+    const bumpProgress = () => {
+      completedTasks += 1;
+      if (!cancelled) {
+        setAssetProgress(Math.round((completedTasks / totalTasks) * 100));
+      }
+    };
+
+    const allPromises = [
+      ...assetSpecs.map(({ src, srcSet }) => preloadAndDecode(src, srcSet).then(bumpProgress)),
+      fontsTask.then(bumpProgress),
+    ];
+
+    const masterTimeout = window.setTimeout(() => {
+      if (!cancelled) {
+        setCoreAssetsReady(true);
+        setAssetProgress(100);
+      }
+    }, 8500);
+
+    Promise.allSettled(allPromises).then(() => {
+      window.clearTimeout(masterTimeout);
+      if (!cancelled) {
+        setCoreAssetsReady(true);
+        setAssetProgress(100);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(masterTimeout);
+    };
+  }, [isPreviewEmbed, media, galleryPhotos]);
 
   useEffect(() => {
     const reducedMotion = phase === 'opening-still';
@@ -290,32 +481,51 @@ export default function WeddingExperience() {
     const preference = window.matchMedia(motionPreference);
     const startedAt = performance.now();
     let rafId = 0;
+    let finished = false;
 
     const finish = () => {
+      if (finished) return;
+      finished = true;
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(watchdog);
       setPhase('open');
     };
 
-    const checkSync = (now) => {
+    const revealWhenReady = (now) => {
       if (shouldRevealNames({
         elapsedMs: now - startedAt,
         reducedMotion,
         playback: getOpeningPlayback(),
       })) {
         finish();
-        return;
       }
-      rafId = window.requestAnimationFrame(checkSync);
+    };
+
+    const checkSync = (now) => {
+      revealWhenReady(now);
+      if (!finished) rafId = window.requestAnimationFrame(checkSync);
     };
 
     const onMotionChange = (event) => {
       if (event.matches) finish();
     };
+    const onResume = () => {
+      if (!document.hidden && !finished) revealWhenReady(performance.now());
+    };
+
+    // In-app browsers may pause animation frames while the visual transition is running.
+    const watchdog = window.setTimeout(finish, openingRevealDeadlineMs(reducedMotion));
     rafId = window.requestAnimationFrame(checkSync);
-    preference.addEventListener('change', onMotionChange);
+    preference.addEventListener?.('change', onMotionChange);
+    document.addEventListener('visibilitychange', onResume);
+    window.addEventListener('pageshow', onResume);
     return () => {
+      finished = true;
       window.cancelAnimationFrame(rafId);
-      preference.removeEventListener('change', onMotionChange);
+      window.clearTimeout(watchdog);
+      preference.removeEventListener?.('change', onMotionChange);
+      document.removeEventListener('visibilitychange', onResume);
+      window.removeEventListener('pageshow', onResume);
     };
   }, [phase, getOpeningPlayback]);
 
@@ -352,14 +562,6 @@ export default function WeddingExperience() {
     return () => window.cancelAnimationFrame(frame);
   }, [destination, locked]);
 
-  function openInvitation() {
-    if (phase !== 'sealed' || openedByGuest.current || guestDbState !== 'valid') return;
-    openedByGuest.current = true;
-    const reducedMotion = window.matchMedia(motionPreference).matches;
-    playOpeningAudio({ reducedMotion });
-    setPhase(reducedMotion ? 'opening-still' : 'opening');
-  }
-
   const [dbWaitTimedOut, setDbWaitTimedOut] = useState(false);
   useEffect(() => {
     if (isPreviewEmbed || hydrationSettled) return undefined;
@@ -367,13 +569,111 @@ export default function WeddingExperience() {
     return () => window.clearTimeout(timer);
   }, [isPreviewEmbed, hydrationSettled]);
 
+  const cmsDataReady = isPreviewEmbed || hydrationSettled || hasCachedDbSettings || dbWaitTimedOut;
+  const badgeReady = guestDbState === 'valid' && cmsDataReady;
+  const invitationReady = isPreviewEmbed || (coreAssetsReady && heroCardReady && cmsDataReady);
+  const combinedLoadProgress = isPreviewEmbed
+    ? 100
+    : Math.round(
+        assetProgress * 0.72 +
+          (veilLayersReady ? 12 : 0) +
+          (heroCardReady ? 8 : 0) +
+          (badgeReady ? 8 : 0)
+      );
+
+  const [scrollGuideState, setScrollGuideState] = useState({
+    mounted: false,
+    visible: false,
+    isTouch: false,
+  });
+  const scrollGuideTimersRef = useRef([]);
+
+  const clearScrollGuideTimers = useCallback(() => {
+    for (const id of scrollGuideTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    scrollGuideTimersRef.current = [];
+  }, []);
+
+  const dismissScrollGuide = useCallback(() => {
+    clearScrollGuideTimers();
+    setScrollGuideState((prev) => (prev.mounted ? { ...prev, visible: false } : prev));
+    const unmountTimer = window.setTimeout(() => {
+      setScrollGuideState({ mounted: false, visible: false, isTouch: false });
+    }, 340);
+    scrollGuideTimersRef.current.push(unmountTimer);
+  }, [clearScrollGuideTimers]);
+
+  const handleViewMoreClick = useCallback(() => {
+    if (isPreviewEmbed) return;
+    clearScrollGuideTimers();
+    const touchDevice = isTouchPhoneOrIpad();
+    const showDelay = window.setTimeout(() => {
+      setScrollGuideState({ mounted: true, visible: false, isTouch: touchDevice });
+      const fadeInTimer = window.setTimeout(() => {
+        setScrollGuideState((prev) => (prev.mounted ? { ...prev, visible: true } : prev));
+      }, 24);
+      const autoFadeTimer = window.setTimeout(() => {
+        dismissScrollGuide();
+      }, 3600);
+      scrollGuideTimersRef.current.push(fadeInTimer, autoFadeTimer);
+    }, 220);
+    scrollGuideTimersRef.current.push(showDelay);
+  }, [isPreviewEmbed, clearScrollGuideTimers, dismissScrollGuide]);
+
+  useEffect(() => () => clearScrollGuideTimers(), [clearScrollGuideTimers]);
+
+  useEffect(() => {
+    if (!scrollGuideState.mounted) return undefined;
+
+    let armed = false;
+    const armTimer = window.setTimeout(() => {
+      armed = true;
+    }, 320);
+
+    const onUserInteract = () => {
+      if (!armed) return;
+      dismissScrollGuide();
+    };
+    const onKeyDown = (e) => {
+      if (!armed) return;
+      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space', ' ', 'Escape'].includes(e.key)) {
+        dismissScrollGuide();
+      }
+    };
+
+    window.addEventListener('wheel', onUserInteract, { passive: true });
+    window.addEventListener('touchmove', onUserInteract, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.clearTimeout(armTimer);
+      window.removeEventListener('wheel', onUserInteract);
+      window.removeEventListener('touchmove', onUserInteract);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [scrollGuideState.mounted, dismissScrollGuide]);
+
+  function openInvitation() {
+    if (
+      phase !== 'sealed' ||
+      openedByGuest.current ||
+      guestDbState !== 'valid' ||
+      !badgeReady ||
+      !invitationReady ||
+      !veilLayersReady
+    ) {
+      return;
+    }
+    openedByGuest.current = true;
+    const reducedMotion = window.matchMedia(motionPreference).matches;
+    playOpeningAudio({ reducedMotion });
+    setPhase(reducedMotion ? 'opening-still' : 'opening');
+  }
+
   if (!isQueryValid || guestDbState === 'invalid') {
     return <NotFound invalidGuestInvitation={isQueryValid && guestDbState === 'invalid'} />;
   }
-
-  const badgeReady =
-    guestDbState === 'valid' &&
-    (isPreviewEmbed || hydrationSettled || hasCachedDbSettings || dbWaitTimedOut);
 
   // Only hold unsealed deep-links (e.g. #rsvp / #invitation) for Neon DB hydration / guest verification;
   // when sealed, mount the preloaded envelope immediately on Frame 0 so reloads never jerk or flash
@@ -389,15 +689,23 @@ export default function WeddingExperience() {
     );
   }
 
-  return (
+  const invitation = (
     <main className="wedding-home">
       <div className="wedding-front" style={themeStyle}>
-        <WeddingHero phase={phase}>
+        <WeddingHero
+          phase={phase}
+          showScrollCue={belowFoldMounted}
+          onHeroReady={handleHeroReady}
+          onViewMore={handleViewMoreClick}
+        >
           {locked && (
             <WeddingEnvelope
               phase={phase === 'opening-still' ? 'sealed' : phase}
               onOpen={openInvitation}
               badgeReady={badgeReady}
+              invitationReady={invitationReady}
+              loadProgress={combinedLoadProgress}
+              onLayersReadyChange={handleLayersReadyChange}
             />
           )}
         </WeddingHero>
@@ -410,26 +718,120 @@ export default function WeddingExperience() {
           <MobileQuickActions />
 
           {/* Step 5A: Twilight Dusty Slate-Lavender Countdown Band (Images 9–11) */}
-          <Countdown />
+          {sectionVisibility?.countdown !== false && <Countdown />}
 
           {/* Formal Family Invitation (Nhà Gái / Nhà Trai / Kính Mời) directly below Countdown */}
-          <FormalInvitation />
+          {sectionVisibility?.invitation !== false && <FormalInvitation />}
 
           {/* Step 5B: Mother-of-Pearl Interactive Scratch-to-Reveal Couple Portrait (Images 9–11) */}
-          <ScratchReveal />
+          {sectionVisibility?.scratch !== false && <ScratchReveal />}
 
           {/* Wedding schedule with scroll-linked velvet curtains */}
-          <WeddingSchedule />
+          {sectionVisibility?.schedule !== false && <WeddingSchedule />}
 
           {/* Step 6: Pale Mauve-Lilac Location & Directions Section + Villa Etching + Double-Border CTA (Image 12) */}
-          <Venue />
+          {sectionVisibility?.venue !== false && <Venue />}
 
           {/* Wedding Album, RSVP & Footer (harmonized in Mauve Couture Palette) */}
-          <Gallery />
-          <RSVP />
-          <Footer />
+          {sectionVisibility?.gallery !== false && <Gallery />}
+          {sectionVisibility?.rsvp !== false && <RSVP key={JSON.stringify([side, inviteId, guestName, inviterName, isPreviewEmbed])} />}
+          {sectionVisibility?.footer !== false && <Footer />}
         </>
       )}
+
+      {scrollGuideState.mounted &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className={`scroll-guide-overlay ${scrollGuideState.visible ? 'scroll-guide-visible' : ''}`}
+            role="status"
+            aria-live="polite"
+            onClick={dismissScrollGuide}
+          >
+            <div className="scroll-guide-content">
+              <div className="scroll-guide-visual" aria-hidden="true">
+                {scrollGuideState.isTouch ? (
+                  <>
+                    <svg
+                      className="scroll-guide-chevrons"
+                      viewBox="0 0 36 32"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        className="scroll-guide-chev-top"
+                        d="M9 17 L18 8 L27 17"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        className="scroll-guide-chev-bot"
+                        d="M9 26 L18 17 L27 26"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <div className="scroll-guide-touch-track">
+                      <span className="scroll-guide-touch-trail" />
+                      <span className="scroll-guide-touch-dot" />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="scroll-guide-mouse">
+                      <span className="scroll-guide-mouse-wheel" />
+                    </div>
+                    <svg
+                      className="scroll-guide-chevrons scroll-guide-chevrons-down"
+                      viewBox="0 0 36 32"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        className="scroll-guide-chev-down-top"
+                        d="M9 6 L18 15 L27 6"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        className="scroll-guide-chev-down-bot"
+                        d="M9 15 L18 24 L27 15"
+                        stroke="currentColor"
+                        strokeWidth="2.1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </>
+                )}
+              </div>
+
+              <p className="scroll-guide-title">
+                {scrollGuideState.isTouch
+                  ? t.hero?.swipeUpTitle || 'Vuốt lên'
+                  : t.hero?.scrollDownTitle || 'Cuộn xuống'}
+              </p>
+              <p className="scroll-guide-subtitle">
+                {scrollGuideState.isTouch
+                  ? t.hero?.swipeUpHint || 'Vuốt lên để xem tiếp nội dung thiệp'
+                  : t.hero?.scrollDownHint || 'Cuộn xuống để xem tiếp nội dung thiệp'}
+              </p>
+            </div>
+          </div>,
+          document.body
+        )}
     </main>
+  );
+
+  return (
+    <VerifiedGuestNameContext.Provider value={verifiedInvitation?.guestName || ''}>
+      {invitation}
+    </VerifiedGuestNameContext.Provider>
   );
 }

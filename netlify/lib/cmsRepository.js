@@ -1,6 +1,6 @@
 const { connectLambda, getStore } = require('@netlify/blobs');
 const { connectWithRetry, query } = require('./db');
-const { STORE_NAME } = require('./netlifyBackend');
+const { STORE_NAME, formatDisplayVN, resolveRecordDate } = require('./netlifyBackend');
 
 const MAX_INVITATIONS = 5000;
 const completedImports = new Set();
@@ -102,6 +102,40 @@ function importLegacyInvitations(event) {
   });
 }
 
+function formatVietnamDateTimeLocal(rawValue) {
+  if (!rawValue) return '';
+  if (typeof rawValue === 'string') {
+    const trimmed = rawValue.trim();
+    if (!trimmed) return '';
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) return trimmed;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return `${trimmed}T23:59`;
+  }
+  const parsed = rawValue instanceof Date ? rawValue : new Date(rawValue);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const vn = new Date(parsed.getTime() + 7 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${vn.getUTCFullYear()}-${pad(vn.getUTCMonth() + 1)}-${pad(vn.getUTCDate())}T${pad(vn.getUTCHours())}:${pad(vn.getUTCMinutes())}`;
+}
+
+function toLockTimestamptz(rawValue) {
+  if (!rawValue) return null;
+  if (rawValue instanceof Date) {
+    return Number.isNaN(rawValue.getTime()) ? null : rawValue.toISOString();
+  }
+  const trimmed = String(rawValue).trim();
+  if (!trimmed) return null;
+  let candidate = trimmed;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    candidate = `${trimmed}T23:59:00+07:00`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
+    candidate = `${trimmed}:00+07:00`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    candidate = `${trimmed}+07:00`;
+  }
+  const parsed = new Date(candidate);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 function hydrateSideFromRow(profileRow, scheduleRows, baseSide = {}) {
   if (!profileRow) return baseSide;
   const sortedSchedules = [...scheduleRows].sort((a, b) => a.sort_order - b.sort_order);
@@ -155,6 +189,33 @@ function hydrateSideFromRow(profileRow, scheduleRows, baseSide = {}) {
     rsvpSideOptions: Array.isArray(profileRow.rsvp_side_options)
       ? profileRow.rsvp_side_options
       : (baseSide.rsvpSideOptions || []),
+    rsvpLockAt:
+      profileRow.rsvp_lock_at !== undefined
+        ? formatVietnamDateTimeLocal(profileRow.rsvp_lock_at)
+        : (baseSide.rsvpLockAt ?? ''),
+    rsvpLockMode: ['auto', 'locked', 'unlocked'].includes(profileRow.rsvp_lock_mode)
+      ? profileRow.rsvp_lock_mode
+      : (baseSide.rsvpLockMode || 'auto'),
+    rsvpThankYouTitle:
+      typeof profileRow.rsvp_thank_you_title === 'string' && profileRow.rsvp_thank_you_title !== ''
+        ? profileRow.rsvp_thank_you_title
+        : (typeof profileRow.rsvp_thank_you_title === 'string' && baseSide.rsvpThankYouTitle === undefined
+            ? profileRow.rsvp_thank_you_title
+            : (baseSide.rsvpThankYouTitle || '')),
+    rsvpThankYouMessage:
+      typeof profileRow.rsvp_thank_you_message === 'string' && profileRow.rsvp_thank_you_message !== ''
+        ? profileRow.rsvp_thank_you_message
+        : (typeof profileRow.rsvp_thank_you_message === 'string' && baseSide.rsvpThankYouMessage === undefined
+            ? profileRow.rsvp_thank_you_message
+            : (baseSide.rsvpThankYouMessage || '')),
+    sectionVisibility:
+      profileRow.section_visibility &&
+      typeof profileRow.section_visibility === 'object' &&
+      !Array.isArray(profileRow.section_visibility)
+        ? profileRow.section_visibility
+        : (baseSide.sectionVisibility && typeof baseSide.sectionVisibility === 'object'
+            ? baseSide.sectionVisibility
+            : {}),
     scheduleItems: sortedSchedules.length > 0 ? viSchedules : (baseSide.scheduleItems || []),
     i18n: {
       en: {
@@ -246,6 +307,12 @@ async function readSettings() {
         defaultSongId: m.default_song_id,
         brideDefaultSongId: m.bride_default_song_id,
         groomDefaultSongId: m.groom_default_song_id,
+        customTracks: Array.isArray(m.custom_tracks)
+          ? m.custom_tracks
+          : (Array.isArray(baseSettings.music?.customTracks) ? baseSettings.music.customTracks : []),
+        deletedTrackIds: Array.isArray(m.deleted_track_ids)
+          ? m.deleted_track_ids
+          : (Array.isArray(baseSettings.music?.deletedTrackIds) ? baseSettings.music.deletedTrackIds : []),
       };
     }
 
@@ -413,21 +480,56 @@ async function syncNormalizedTables(connection, settings) {
 
   if (settings.music && typeof settings.music === 'object') {
     const m = settings.music;
-    await connection.query(
-      `INSERT INTO wedding_music_settings
-        (id, default_song_id, bride_default_song_id, groom_default_song_id, updated_at)
-       VALUES (1, $1, $2, $3, now())
-       ON CONFLICT (id) DO UPDATE SET
-         default_song_id = EXCLUDED.default_song_id,
-         bride_default_song_id = EXCLUDED.bride_default_song_id,
-         groom_default_song_id = EXCLUDED.groom_default_song_id,
-         updated_at = now()`,
-      [
-        String(m.defaultSongId || 'young-and-beautiful'),
-        String(m.brideDefaultSongId || ''),
-        String(m.groomDefaultSongId || ''),
-      ]
-    );
+    const customTracks = Array.isArray(m.customTracks)
+      ? m.customTracks.filter((item) => item && typeof item === 'object' && item.id && item.title && item.src)
+      : [];
+    const deletedTrackIds = Array.isArray(m.deletedTrackIds)
+      ? Array.from(new Set(m.deletedTrackIds.map((id) => String(id || '').trim()).filter(Boolean)))
+      : [];
+    await connection.query('SAVEPOINT sp_music_settings');
+    try {
+      await connection.query(
+        `INSERT INTO wedding_music_settings
+          (id, default_song_id, bride_default_song_id, groom_default_song_id, custom_tracks, deleted_track_ids, updated_at)
+         VALUES (1, $1, $2, $3, $4::jsonb, $5::jsonb, now())
+         ON CONFLICT (id) DO UPDATE SET
+           default_song_id = EXCLUDED.default_song_id,
+           bride_default_song_id = EXCLUDED.bride_default_song_id,
+           groom_default_song_id = EXCLUDED.groom_default_song_id,
+           custom_tracks = EXCLUDED.custom_tracks,
+           deleted_track_ids = EXCLUDED.deleted_track_ids,
+           updated_at = now()`,
+        [
+          String(m.defaultSongId || 'young-and-beautiful'),
+          String(m.brideDefaultSongId || ''),
+          String(m.groomDefaultSongId || ''),
+          JSON.stringify(customTracks),
+          JSON.stringify(deletedTrackIds),
+        ]
+      );
+      await connection.query('RELEASE SAVEPOINT sp_music_settings');
+    } catch (err) {
+      await connection.query('ROLLBACK TO SAVEPOINT sp_music_settings');
+      if (err.code === '42703') {
+        await connection.query(
+          `INSERT INTO wedding_music_settings
+            (id, default_song_id, bride_default_song_id, groom_default_song_id, updated_at)
+           VALUES (1, $1, $2, $3, now())
+           ON CONFLICT (id) DO UPDATE SET
+             default_song_id = EXCLUDED.default_song_id,
+             bride_default_song_id = EXCLUDED.bride_default_song_id,
+             groom_default_song_id = EXCLUDED.groom_default_song_id,
+             updated_at = now()`,
+          [
+            String(m.defaultSongId || 'young-and-beautiful'),
+            String(m.brideDefaultSongId || ''),
+            String(m.groomDefaultSongId || ''),
+          ]
+        );
+      } else {
+        throw err;
+      }
+    }
   }
 
   const profileRecords = [];
@@ -471,6 +573,14 @@ async function syncNormalizedTables(connection, settings) {
       venue_etching_url: String(etchingUrl),
       rsvp_subtitle: String(p.rsvpSubtitle || ''),
       rsvp_side_options: sideOpts,
+      rsvp_lock_at: toLockTimestamptz(p.rsvpLockAt),
+      rsvp_lock_mode: ['auto', 'locked', 'unlocked'].includes(p.rsvpLockMode) ? p.rsvpLockMode : 'auto',
+      rsvp_thank_you_title: String(p.rsvpThankYouTitle ?? ''),
+      rsvp_thank_you_message: String(p.rsvpThankYouMessage ?? ''),
+      section_visibility:
+        p.sectionVisibility && typeof p.sectionVisibility === 'object' && !Array.isArray(p.sectionVisibility)
+          ? p.sectionVisibility
+          : {},
       i18n: i18nObj,
     });
 
@@ -496,61 +606,137 @@ async function syncNormalizedTables(connection, settings) {
   }
 
   if (profileRecords.length > 0) {
-    await connection.query(
-      `INSERT INTO wedding_card_profiles (
-         side, full_name, short_name, dob, phone, father_name, mother_name, bio, avatar_url,
-         ceremony_title, card_title, date_short, time_day_header, month_box, day_number, year_box,
-         lunar_date, iso_date, venue_host_name, venue_hall, region_caps, address,
-         google_maps_url, embed_map_url, venue_intro, venue_etching_url,
-         rsvp_subtitle, rsvp_side_options, i18n, updated_at
-       )
-       SELECT
-         side, full_name, short_name, dob, phone, father_name, mother_name, bio, avatar_url,
-         ceremony_title, card_title, date_short, time_day_header, month_box, day_number, year_box,
-         lunar_date, iso_date, venue_host_name, venue_hall, region_caps, address,
-         google_maps_url, embed_map_url, venue_intro, venue_etching_url,
-         rsvp_subtitle, rsvp_side_options, i18n, now()
-       FROM jsonb_to_recordset($1::jsonb) AS r(
-         side text, full_name text, short_name text, dob text, phone text,
-         father_name text, mother_name text, bio text, avatar_url text,
-         ceremony_title text, card_title text, date_short text, time_day_header text,
-         month_box text, day_number text, year_box text, lunar_date text, iso_date text,
-         venue_host_name text, venue_hall text, region_caps text, address text,
-         google_maps_url text, embed_map_url text, venue_intro text, venue_etching_url text,
-         rsvp_subtitle text, rsvp_side_options jsonb, i18n jsonb
-       )
-       ON CONFLICT (side) DO UPDATE SET
-         full_name = EXCLUDED.full_name,
-         short_name = EXCLUDED.short_name,
-         dob = EXCLUDED.dob,
-         phone = EXCLUDED.phone,
-         father_name = EXCLUDED.father_name,
-         mother_name = EXCLUDED.mother_name,
-         bio = EXCLUDED.bio,
-         avatar_url = EXCLUDED.avatar_url,
-         ceremony_title = EXCLUDED.ceremony_title,
-         card_title = EXCLUDED.card_title,
-         date_short = EXCLUDED.date_short,
-         time_day_header = EXCLUDED.time_day_header,
-         month_box = EXCLUDED.month_box,
-         day_number = EXCLUDED.day_number,
-         year_box = EXCLUDED.year_box,
-         lunar_date = EXCLUDED.lunar_date,
-         iso_date = EXCLUDED.iso_date,
-         venue_host_name = EXCLUDED.venue_host_name,
-         venue_hall = EXCLUDED.venue_hall,
-         region_caps = EXCLUDED.region_caps,
-         address = EXCLUDED.address,
-         google_maps_url = EXCLUDED.google_maps_url,
-         embed_map_url = EXCLUDED.embed_map_url,
-         venue_intro = EXCLUDED.venue_intro,
-         venue_etching_url = EXCLUDED.venue_etching_url,
-         rsvp_subtitle = EXCLUDED.rsvp_subtitle,
-         rsvp_side_options = EXCLUDED.rsvp_side_options,
-         i18n = EXCLUDED.i18n,
-         updated_at = now()`,
-      [JSON.stringify(profileRecords)]
-    );
+    await connection.query('SAVEPOINT sp_card_profiles');
+    try {
+      await connection.query(
+        `INSERT INTO wedding_card_profiles (
+           side, full_name, short_name, dob, phone, father_name, mother_name, bio, avatar_url,
+           ceremony_title, card_title, date_short, time_day_header, month_box, day_number, year_box,
+           lunar_date, iso_date, venue_host_name, venue_hall, region_caps, address,
+           google_maps_url, embed_map_url, venue_intro, venue_etching_url,
+           rsvp_subtitle, rsvp_side_options,
+           rsvp_lock_at, rsvp_lock_mode, rsvp_thank_you_title, rsvp_thank_you_message,
+           section_visibility, i18n, updated_at
+         )
+         SELECT
+           side, full_name, short_name, dob, phone, father_name, mother_name, bio, avatar_url,
+           ceremony_title, card_title, date_short, time_day_header, month_box, day_number, year_box,
+           lunar_date, iso_date, venue_host_name, venue_hall, region_caps, address,
+           google_maps_url, embed_map_url, venue_intro, venue_etching_url,
+           rsvp_subtitle, rsvp_side_options,
+           rsvp_lock_at, rsvp_lock_mode, rsvp_thank_you_title, rsvp_thank_you_message,
+           section_visibility, i18n, now()
+         FROM jsonb_to_recordset($1::jsonb) AS r(
+           side text, full_name text, short_name text, dob text, phone text,
+           father_name text, mother_name text, bio text, avatar_url text,
+           ceremony_title text, card_title text, date_short text, time_day_header text,
+           month_box text, day_number text, year_box text, lunar_date text, iso_date text,
+           venue_host_name text, venue_hall text, region_caps text, address text,
+           google_maps_url text, embed_map_url text, venue_intro text, venue_etching_url text,
+           rsvp_subtitle text, rsvp_side_options jsonb,
+           rsvp_lock_at timestamptz, rsvp_lock_mode text, rsvp_thank_you_title text, rsvp_thank_you_message text,
+           section_visibility jsonb, i18n jsonb
+         )
+         ON CONFLICT (side) DO UPDATE SET
+           full_name = EXCLUDED.full_name,
+           short_name = EXCLUDED.short_name,
+           dob = EXCLUDED.dob,
+           phone = EXCLUDED.phone,
+           father_name = EXCLUDED.father_name,
+           mother_name = EXCLUDED.mother_name,
+           bio = EXCLUDED.bio,
+           avatar_url = EXCLUDED.avatar_url,
+           ceremony_title = EXCLUDED.ceremony_title,
+           card_title = EXCLUDED.card_title,
+           date_short = EXCLUDED.date_short,
+           time_day_header = EXCLUDED.time_day_header,
+           month_box = EXCLUDED.month_box,
+           day_number = EXCLUDED.day_number,
+           year_box = EXCLUDED.year_box,
+           lunar_date = EXCLUDED.lunar_date,
+           iso_date = EXCLUDED.iso_date,
+           venue_host_name = EXCLUDED.venue_host_name,
+           venue_hall = EXCLUDED.venue_hall,
+           region_caps = EXCLUDED.region_caps,
+           address = EXCLUDED.address,
+           google_maps_url = EXCLUDED.google_maps_url,
+           embed_map_url = EXCLUDED.embed_map_url,
+           venue_intro = EXCLUDED.venue_intro,
+           venue_etching_url = EXCLUDED.venue_etching_url,
+           rsvp_subtitle = EXCLUDED.rsvp_subtitle,
+           rsvp_side_options = EXCLUDED.rsvp_side_options,
+           rsvp_lock_at = EXCLUDED.rsvp_lock_at,
+           rsvp_lock_mode = EXCLUDED.rsvp_lock_mode,
+           rsvp_thank_you_title = EXCLUDED.rsvp_thank_you_title,
+           rsvp_thank_you_message = EXCLUDED.rsvp_thank_you_message,
+           section_visibility = EXCLUDED.section_visibility,
+           i18n = EXCLUDED.i18n,
+           updated_at = now()`,
+        [JSON.stringify(profileRecords)]
+      );
+      await connection.query('RELEASE SAVEPOINT sp_card_profiles');
+    } catch (err) {
+      await connection.query('ROLLBACK TO SAVEPOINT sp_card_profiles');
+      if (err.code === '42703') {
+        await connection.query(
+          `INSERT INTO wedding_card_profiles (
+             side, full_name, short_name, dob, phone, father_name, mother_name, bio, avatar_url,
+             ceremony_title, card_title, date_short, time_day_header, month_box, day_number, year_box,
+             lunar_date, iso_date, venue_host_name, venue_hall, region_caps, address,
+             google_maps_url, embed_map_url, venue_intro, venue_etching_url,
+             rsvp_subtitle, rsvp_side_options, i18n, updated_at
+           )
+           SELECT
+             side, full_name, short_name, dob, phone, father_name, mother_name, bio, avatar_url,
+             ceremony_title, card_title, date_short, time_day_header, month_box, day_number, year_box,
+             lunar_date, iso_date, venue_host_name, venue_hall, region_caps, address,
+             google_maps_url, embed_map_url, venue_intro, venue_etching_url,
+             rsvp_subtitle, rsvp_side_options, i18n, now()
+           FROM jsonb_to_recordset($1::jsonb) AS r(
+             side text, full_name text, short_name text, dob text, phone text,
+             father_name text, mother_name text, bio text, avatar_url text,
+             ceremony_title text, card_title text, date_short text, time_day_header text,
+             month_box text, day_number text, year_box text, lunar_date text, iso_date text,
+             venue_host_name text, venue_hall text, region_caps text, address text,
+             google_maps_url text, embed_map_url text, venue_intro text, venue_etching_url text,
+             rsvp_subtitle text, rsvp_side_options jsonb, i18n jsonb
+           )
+           ON CONFLICT (side) DO UPDATE SET
+             full_name = EXCLUDED.full_name,
+             short_name = EXCLUDED.short_name,
+             dob = EXCLUDED.dob,
+             phone = EXCLUDED.phone,
+             father_name = EXCLUDED.father_name,
+             mother_name = EXCLUDED.mother_name,
+             bio = EXCLUDED.bio,
+             avatar_url = EXCLUDED.avatar_url,
+             ceremony_title = EXCLUDED.ceremony_title,
+             card_title = EXCLUDED.card_title,
+             date_short = EXCLUDED.date_short,
+             time_day_header = EXCLUDED.time_day_header,
+             month_box = EXCLUDED.month_box,
+             day_number = EXCLUDED.day_number,
+             year_box = EXCLUDED.year_box,
+             lunar_date = EXCLUDED.lunar_date,
+             iso_date = EXCLUDED.iso_date,
+             venue_host_name = EXCLUDED.venue_host_name,
+             venue_hall = EXCLUDED.venue_hall,
+             region_caps = EXCLUDED.region_caps,
+             address = EXCLUDED.address,
+             google_maps_url = EXCLUDED.google_maps_url,
+             embed_map_url = EXCLUDED.embed_map_url,
+             venue_intro = EXCLUDED.venue_intro,
+             venue_etching_url = EXCLUDED.venue_etching_url,
+             rsvp_subtitle = EXCLUDED.rsvp_subtitle,
+             rsvp_side_options = EXCLUDED.rsvp_side_options,
+             i18n = EXCLUDED.i18n,
+             updated_at = now()`,
+          [JSON.stringify(profileRecords)]
+        );
+      } else {
+        throw err;
+      }
+    }
   }
 
   if (scheduleSidesToReplace.length > 0) {
@@ -842,34 +1028,98 @@ async function saveSettings(incoming, revision) {
   }
 }
 
+function formatInvitationRecord(row) {
+  const details = row.invitation || {};
+  const resolvedDate = resolveRecordDate({ ...details, id: row.id, dbCreatedAt: row.created_at });
+  return {
+    ...details,
+    id: row.id,
+    side: row.side,
+    guestName: row.guest_name || details.guestName || '',
+    inviter: row.inviter ?? details.inviter ?? '',
+    lang: row.lang || details.lang || 'vi',
+    songId: row.song_id || details.songId || 'young-and-beautiful',
+    songTitle: row.song_title || details.songTitle || '',
+    songArtist: row.song_artist || details.songArtist || '',
+    url: row.url || details.url || '',
+    viewCount: Number(row.view_count) || 0,
+    lastViewedAt: row.last_viewed_at ? new Date(row.last_viewed_at).toISOString() : null,
+    createdAt: resolvedDate.toISOString(),
+    createdDisplay: formatDisplayVN(resolvedDate),
+  };
+}
+
 async function readInvitations() {
   try {
     const { rows } = await query(
-      `SELECT id, side, created_at, guest_name, inviter, lang, song_id, song_title, song_artist, url, invitation
+      `SELECT id, side, created_at, guest_name, inviter, lang, song_id, song_title, song_artist, url,
+              view_count, last_viewed_at, invitation
        FROM wedding_cms_invitations
        ORDER BY created_at DESC, id DESC
        LIMIT $1`,
       [MAX_INVITATIONS]
     );
-    return rows.map((row) => ({
-      ...(row.invitation || {}),
-      id: row.id,
-      side: row.side,
-      guestName: row.guest_name || row.invitation?.guestName || '',
-      inviter: row.inviter ?? row.invitation?.inviter ?? '',
-      lang: row.lang || row.invitation?.lang || 'vi',
-      songId: row.song_id || row.invitation?.songId || 'young-and-beautiful',
-      songTitle: row.song_title || row.invitation?.songTitle || '',
-      songArtist: row.song_artist || row.invitation?.songArtist || '',
-      url: row.url || row.invitation?.url || '',
-    }));
+    return rows
+      .map(formatInvitationRecord)
+      .sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
   } catch (error) {
     if (error.code === '42703') {
       const { rows } = await query(
-        'SELECT invitation FROM wedding_cms_invitations ORDER BY created_at DESC, id DESC LIMIT $1',
+        `SELECT id, side, created_at, guest_name, inviter, lang, song_id, song_title, song_artist, url, invitation
+         FROM wedding_cms_invitations ORDER BY created_at DESC, id DESC LIMIT $1`,
         [MAX_INVITATIONS]
       );
-      return rows.map((row) => row.invitation);
+      return rows.map(formatInvitationRecord);
+    }
+    throw error;
+  }
+}
+
+async function incrementInvitationView({ side = 'bride', inviteId = '', guestName = '' } = {}) {
+  const cleanSide = side === 'groom' ? 'groom' : 'bride';
+  const cleanId = String(inviteId || '').trim();
+  const cleanGuest = String(guestName || '').trim();
+
+  try {
+    if (cleanId) {
+      const { rows } = await query(
+        `UPDATE wedding_cms_invitations
+         SET view_count = COALESCE(view_count, 0) + 1,
+             last_viewed_at = now()
+         WHERE id = $1 AND side = $2
+         RETURNING id, view_count`,
+        [cleanId, cleanSide]
+      );
+      if (rows[0]) {
+        return { counted: true, id: rows[0].id, viewCount: Number(rows[0].view_count) || 1 };
+      }
+      return { counted: false, viewCount: 0 };
+    }
+
+    if (cleanGuest) {
+      const { rows } = await query(
+        `WITH matched AS (
+           SELECT id FROM wedding_cms_invitations
+           WHERE side = $1 AND lower(btrim(COALESCE(guest_name, invitation->>'guestName', ''))) = lower(btrim($2))
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1
+         )
+         UPDATE wedding_cms_invitations w
+         SET view_count = COALESCE(w.view_count, 0) + 1,
+             last_viewed_at = now()
+         FROM matched
+         WHERE w.id = matched.id
+         RETURNING w.id, w.view_count`,
+        [cleanSide, cleanGuest]
+      );
+      if (rows[0]) {
+        return { counted: true, id: rows[0].id, viewCount: Number(rows[0].view_count) || 1 };
+      }
+    }
+    return { counted: false, viewCount: 0 };
+  } catch (error) {
+    if (error.code === '42703') {
+      return { counted: false, viewCount: 0 };
     }
     throw error;
   }
@@ -964,8 +1214,10 @@ async function saveInvitation(record, createdAt) {
     inviter: resolvedInviter,
   };
 
+  // A retry of the original create request cannot replace an invitation edited afterward.
+  let saved;
   try {
-    await query(
+    saved = await query(
       `INSERT INTO wedding_cms_invitations (
          id, side, created_at, guest_name, inviter, lang,
          song_id, song_title, song_artist, url, updated_at, invitation
@@ -982,7 +1234,9 @@ async function saveInvitation(record, createdAt) {
          song_artist = EXCLUDED.song_artist,
          url = EXCLUDED.url,
          updated_at = now(),
-         invitation = EXCLUDED.invitation`,
+         invitation = EXCLUDED.invitation
+       WHERE NOT (wedding_cms_invitations.invitation ?| ARRAY['previousGuestNames', 'previousPersonalizations'])
+       RETURNING id`,
       [
         normalizedRecord.id,
         normalizedRecord.side,
@@ -999,18 +1253,161 @@ async function saveInvitation(record, createdAt) {
     );
   } catch (error) {
     if (error.code === '42703') {
-      await query(
+      saved = await query(
         `INSERT INTO wedding_cms_invitations (id, side, created_at, invitation)
          VALUES ($1, $2, $3, $4)
          ON CONFLICT (id) DO UPDATE SET side = EXCLUDED.side, created_at = EXCLUDED.created_at,
-           invitation = EXCLUDED.invitation`,
+           invitation = EXCLUDED.invitation
+         WHERE NOT (wedding_cms_invitations.invitation ?| ARRAY['previousGuestNames', 'previousPersonalizations'])
+         RETURNING id`,
         [normalizedRecord.id, normalizedRecord.side, createdAt, normalizedRecord]
       );
-      return normalizedRecord;
+    } else {
+      throw error;
     }
-    throw error;
+  }
+  if (saved.rows.length === 0) {
+    const { rows } = await query('SELECT * FROM wedding_cms_invitations WHERE id = $1', [record.id]);
+    if (rows[0]) return formatInvitationRecord(rows[0]);
   }
   return normalizedRecord;
+}
+
+function previousGuestNames(details) {
+  return Array.isArray(details?.previousGuestNames)
+    ? details.previousGuestNames.filter((name) => typeof name === 'string' && name.trim())
+    : [];
+}
+
+function invitationUrlParts(url) {
+  if (typeof url !== 'string' || !url.trim()) {
+    throw Object.assign(new Error('Invitation URL missing.'), { code: 'INVITATION_URL_MISSING' });
+  }
+  const hashIndex = url.indexOf('#');
+  const hash = hashIndex === -1 ? '' : url.slice(hashIndex);
+  const address = hashIndex === -1 ? url : url.slice(0, hashIndex);
+  const queryIndex = address.indexOf('?');
+  const path = queryIndex === -1 ? address : address.slice(0, queryIndex);
+  const params = new URLSearchParams(queryIndex === -1 ? '' : address.slice(queryIndex + 1));
+  return { path, params, hash };
+}
+
+function buildEditedInvitationUrl(url, invitation) {
+  const { path, params, hash } = invitationUrlParts(url);
+  for (const key of [
+    'to', 'to64', 'guest', 'name', 'from', 'from64', 'inviter', 'sender',
+    'lang', 'language', 'locale', 'music', 'song', 'track',
+  ]) params.delete(key);
+  const { id, guestName, inviter, lang, songId } = invitation;
+  if (INVITATION_ID_RE.test(id)) params.set('inviteId', id);
+  if (/^[\x20-\x7E]+$/.test(guestName)) {
+    params.set('to', guestName);
+  } else {
+    params.set('to64', Buffer.from(guestName, 'utf8').toString('base64url'));
+  }
+  if (inviter) params.set('from64', Buffer.from(inviter, 'utf8').toString('base64url'));
+  if (lang !== 'vi') params.set('lang', lang);
+  if (songId) params.set('music', songId);
+  return `${path}?${params}${hash}`;
+}
+
+const invitationLanguageLabels = {
+  vi: { langLabel: 'Tiếng Việt', langFlag: '🇻🇳' },
+  en: { langLabel: 'Tiếng Anh (English)', langFlag: '🇬🇧' },
+  zh: { langLabel: 'Tiếng Trung (中文)', langFlag: '🇨🇳' },
+};
+
+const editableInvitationColumns = {
+  guestName: 'guest_name',
+  inviter: 'inviter',
+  lang: 'lang',
+  songId: 'song_id',
+  songTitle: 'song_title',
+  songArtist: 'song_artist',
+  url: 'url',
+};
+
+function invitationPersonalization({ guestName, inviter = '', lang = 'vi', songId = '' }) {
+  return { guestName, inviter, lang, songId };
+}
+
+function previousPersonalizations(details) {
+  return Array.isArray(details?.previousPersonalizations)
+    ? details.previousPersonalizations.filter((version) => (
+      typeof version?.guestName === 'string' && typeof version.inviter === 'string' &&
+      typeof version.lang === 'string' && typeof version.songId === 'string'
+    ))
+    : [];
+}
+
+function archiveInvitationPersonalization(invitation) {
+  const { params } = invitationUrlParts(invitation.url);
+  // Match the music actually present in the issued URL. An older link may omit it.
+  const songId = params.get('music') || params.get('song') || params.get('track') || '';
+  const issued = invitationPersonalization({ ...invitation, songId: songId.trim().toLowerCase() });
+  const versions = [...previousPersonalizations(invitation), issued];
+  if (!Array.isArray(invitation.previousPersonalizations)) {
+    // Older name-only edits kept the other issued fields unchanged for all name aliases.
+    versions.push(...previousGuestNames(invitation).map((guestName) => ({ ...issued, guestName })));
+  }
+  return Array.from(new Map(versions.map((version) => [JSON.stringify(version), version])).values());
+}
+
+async function updateInvitationDetails({ id, side, ...changes }) {
+  const connection = await connectWithRetry();
+  try {
+    await connection.query('BEGIN');
+    const { rows } = await connection.query(
+      'SELECT * FROM wedding_cms_invitations WHERE id = $1 AND side = $2 FOR UPDATE',
+      [id, side]
+    );
+    const row = rows[0];
+    const invitation = row ? formatInvitationRecord(row) : null;
+    if (!invitation || Object.entries(changes).every(([key, value]) => invitation[key] === value)) {
+      await connection.query('COMMIT');
+      return invitation;
+    }
+
+    const langDefaults = changes.lang && changes.lang !== invitation.lang
+      ? invitationLanguageLabels[changes.lang]
+      : {};
+    const songDefaults = changes.songId && changes.songId !== invitation.songId
+      ? { songTitle: '', songArtist: '' }
+      : {};
+    const updated = { ...invitation, ...langDefaults, ...songDefaults, ...changes };
+    const url = buildEditedInvitationUrl(invitation.url, updated);
+    const aliases = new Set(previousGuestNames(invitation));
+    if (invitation.guestName && invitation.guestName !== updated.guestName) aliases.add(invitation.guestName);
+    const details = {
+      ...row.invitation,
+      ...invitationPersonalization(updated),
+      langLabel: updated.langLabel,
+      langFlag: updated.langFlag,
+      songTitle: updated.songTitle,
+      songArtist: updated.songArtist,
+      url,
+      previousGuestNames: [...aliases],
+      previousPersonalizations: archiveInvitationPersonalization(invitation),
+    };
+    const values = [id, side, details];
+    const assignments = ['invitation = $3'];
+    for (const [key, column] of Object.entries(editableInvitationColumns)) {
+      if (Object.hasOwn(row, column)) assignments.push(`${column} = $${values.push(details[key])}`);
+    }
+    if (Object.hasOwn(row, 'updated_at')) assignments.push('updated_at = now()');
+    const result = await connection.query(
+      `UPDATE wedding_cms_invitations SET ${assignments.join(', ')}
+       WHERE id = $1 AND side = $2 RETURNING *`,
+      values
+    );
+    await connection.query('COMMIT');
+    return formatInvitationRecord(result.rows[0]);
+  } catch (error) {
+    await connection.query('ROLLBACK');
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 function canonicalInviterToken(rawInviter = '', profilesBySide = {}) {
@@ -1126,7 +1523,54 @@ function canonicalInviterToken(rawInviter = '', profilesBySide = {}) {
   return `custom:${norm}`;
 }
 
-async function verifyInvitationInDb({ side = 'bride', guestName = '', inviter = '', lang = 'vi', songId = '' }) {
+const INVITATION_ID_PATTERN = '^inv_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
+const INVITATION_ID_RE = new RegExp(INVITATION_ID_PATTERN);
+
+function invitationVerificationFields(record) {
+  const details = record.invitation || {};
+  const lang = String(record.lang || details.lang || 'vi').trim().toLowerCase();
+  return {
+    id: record.id,
+    side: record.side,
+    guestName: String(record.guest_name || details.guestName || '').trim(),
+    previousGuestNames: previousGuestNames(details),
+    previousPersonalizations: Array.isArray(details.previousPersonalizations)
+      ? previousPersonalizations(details)
+      : null,
+    inviter: String(record.inviter ?? details.inviter ?? '').trim(),
+    lang: lang === 'zh' || lang === 'en' ? lang : 'vi',
+    songId: String(record.song_id || details.songId || '').trim().toLowerCase(),
+  };
+}
+
+async function getPersonalizedInvitationById({ inviteId, side }) {
+  if (typeof inviteId !== 'string' || !INVITATION_ID_RE.test(inviteId)) return null;
+  if (side !== 'bride' && side !== 'groom') return null;
+  const { rows } = await query(
+    `SELECT to_jsonb(card) AS record FROM wedding_cms_invitations AS card WHERE id = $1 AND side = $2`,
+    [inviteId, side]
+  );
+  const record = rows[0]?.record;
+  return record ? invitationVerificationFields(record) : null;
+}
+
+function resolvedPersonalization(cards) {
+  if (!cards.length) return { valid: false };
+  const invitation = invitationPersonalization(cards[0]);
+  if (cards.every((card) =>
+    card.guestName === invitation.guestName && card.inviter === invitation.inviter &&
+    card.lang === invitation.lang && card.songId === invitation.songId
+  )) {
+    return { valid: true, guestName: invitation.guestName, invitation };
+  }
+  // A legacy URL may identify multiple cards with different current details.
+  if (cards.every((card) => card.guestName === invitation.guestName)) {
+    return { valid: true, guestName: invitation.guestName };
+  }
+  return { valid: true };
+}
+
+async function resolveVerifiedInvitation({ side = 'bride', guestName = '', inviter = '', lang = 'vi', songId = '', inviteId }) {
   const cleanSide = side === 'groom' ? 'groom' : 'bride';
   const cleanGuest = String(guestName || '').trim();
   const cleanInviter = String(inviter || '').trim();
@@ -1135,7 +1579,7 @@ async function verifyInvitationInDb({ side = 'bride', guestName = '', inviter = 
 
   // Every legitimate personalized invitation created in Admin has a non-empty guestName
   if (!cleanGuest) {
-    return false;
+    return { valid: false };
   }
 
   let profilesBySide = {};
@@ -1148,61 +1592,90 @@ async function verifyInvitationInDb({ side = 'bride', guestName = '', inviter = 
     profilesBySide = {};
   }
 
+  const queryInviterToken = canonicalInviterToken(cleanInviter, profilesBySide);
+  const guestNameKey = (value) => value.trim().normalize('NFC').toLowerCase();
+  const expectedGuestName = guestNameKey(cleanGuest);
+  const matchesVersion = (version, strictSong) =>
+    guestNameKey(version.guestName) === expectedGuestName &&
+    canonicalInviterToken(version.inviter, profilesBySide) === queryInviterToken &&
+    version.lang === cleanLang &&
+    (version.songId === cleanSong || (!strictSong && (!cleanSong || !version.songId)));
+  const matches = (card) => {
+    if (!card) return false;
+    if (Array.isArray(card.previousPersonalizations)) {
+      return [card, ...card.previousPersonalizations].some((version) => matchesVersion(version, true));
+    }
+    return [card.guestName, ...previousGuestNames(card)].some((name) =>
+      matchesVersion({ ...card, guestName: name }, false)
+    );
+  };
+
+  if (inviteId !== undefined) {
+    const card = await getPersonalizedInvitationById({ inviteId, side: cleanSide });
+    return resolvedPersonalization(matches(card) ? [card] : []);
+  }
+
+  const aliasMatches = `EXISTS (
+    SELECT 1 FROM jsonb_array_elements_text(
+      CASE WHEN jsonb_typeof(invitation->'previousGuestNames') = 'array'
+        THEN invitation->'previousGuestNames' ELSE '[]'::jsonb END
+    ) AS alias(value)
+    WHERE lower(btrim(alias.value)) = lower(btrim($2))
+  )`;
+  const previousVersionMatches = `EXISTS (
+    SELECT 1 FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(invitation->'previousPersonalizations') = 'array'
+        THEN invitation->'previousPersonalizations' ELSE '[]'::jsonb END
+    ) AS version(value)
+    WHERE lower(btrim(version.value->>'guestName')) = lower(btrim($2))
+  )`;
   let rows = [];
   try {
     const res = await query(
-      `SELECT side, guest_name, inviter, lang, song_id, invitation
+      `SELECT id, side, guest_name, inviter, lang, song_id, invitation
        FROM wedding_cms_invitations
-       WHERE side = $1 AND lower(btrim(guest_name)) = lower(btrim($2))
-       LIMIT 25`,
-      [cleanSide, cleanGuest]
+       WHERE side = $1 AND id !~ $3
+         AND (lower(btrim(guest_name)) = lower(btrim($2))
+           OR (COALESCE(guest_name, '') = '' AND lower(btrim(invitation->>'guestName')) = lower(btrim($2)))
+           OR ${aliasMatches} OR ${previousVersionMatches})`,
+      [cleanSide, cleanGuest, INVITATION_ID_PATTERN]
     );
     rows = res.rows;
   } catch (error) {
     if (error.code === '42703') {
       const res = await query(
-        `SELECT side, invitation FROM wedding_cms_invitations WHERE side = $1 LIMIT 500`,
-        [cleanSide]
+        `SELECT id, side, invitation FROM wedding_cms_invitations
+         WHERE side = $1 AND id !~ $3
+           AND (lower(btrim(invitation->>'guestName')) = lower(btrim($2))
+             OR ${aliasMatches} OR ${previousVersionMatches})`,
+        [cleanSide, cleanGuest, INVITATION_ID_PATTERN]
       );
-      rows = res.rows
-        .map((r) => ({
-          side: r.side,
-          guest_name: r.invitation?.guestName || '',
-          inviter: r.invitation?.inviter || '',
-          lang: r.invitation?.lang || 'vi',
-          song_id: r.invitation?.songId || '',
-        }))
-        .filter((r) => r.guest_name.trim().toLowerCase() === cleanGuest.toLowerCase());
+      rows = res.rows;
     } else {
       throw error;
     }
   }
 
-  if (rows.length === 0) {
-    return false;
-  }
+  const cards = rows.map(invitationVerificationFields).filter(matches);
+  return resolvedPersonalization(cards);
+}
 
-  const queryInviterToken = canonicalInviterToken(cleanInviter, profilesBySide);
+async function verifyInvitationInDb(params) {
+  return (await resolveVerifiedInvitation(params)).valid;
+}
 
-  return rows.some((row) => {
-    const rowInviter = String(row.inviter ?? row.invitation?.inviter ?? '').trim();
-    const rowLangRaw = String(row.lang || row.invitation?.lang || 'vi').trim().toLowerCase();
-    const rowLang = rowLangRaw === 'zh' ? 'zh' : rowLangRaw === 'en' ? 'en' : 'vi';
-    const rowSong = String(row.song_id || row.invitation?.songId || '').trim().toLowerCase();
-
-    const rowInviterToken = canonicalInviterToken(rowInviter, profilesBySide);
-    if (queryInviterToken !== rowInviterToken) return false;
-    if (cleanLang !== rowLang) return false;
-    if (cleanSong && rowSong && cleanSong !== rowSong) return false;
-    return true;
-  });
+async function deleteInvitationsByIds({ side, ids }) {
+  const { rows } = await query(
+    'DELETE FROM wedding_cms_invitations WHERE side = $1 AND id = ANY($2::text[]) RETURNING id',
+    [side, ids]
+  );
+  return { count: rows.length, ids: rows.map((row) => row.id) };
 }
 
 async function deleteInvitations(id, side) {
   const { rowCount } = await query(
     `DELETE FROM wedding_cms_invitations
-     WHERE CASE WHEN $1::text IS NOT NULL THEN id = $1
-       WHEN $2::text IS NOT NULL THEN side = $2 ELSE true END`,
+     WHERE ($1::text IS NULL OR id = $1) AND ($2::text IS NULL OR side = $2)`,
     [id || null, side || null]
   );
   return rowCount;
@@ -1215,6 +1688,14 @@ module.exports = {
   saveSettings,
   readInvitations,
   saveInvitation,
+  updateInvitationDetails,
   deleteInvitations,
+  deleteInvitationsByIds,
+  incrementInvitationView,
+  resolveVerifiedInvitation,
   verifyInvitationInDb,
+  getPersonalizedInvitationById,
+  canonicalInviterToken,
+  formatVietnamDateTimeLocal,
+  toLockTimestamptz,
 };

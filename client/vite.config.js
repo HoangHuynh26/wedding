@@ -27,8 +27,8 @@ function sideSpecificOgHtmlPlugin() {
       if (!fs.existsSync(indexPath)) return;
 
       const baseHtml = fs.readFileSync(indexPath, 'utf-8');
-      const groomTitle = 'Lễ Thành Hôn | Trần Lê Đình Huy &amp; Nguyễn Thị Thu Hiền • 24.01.2027';
-      const groomOgTitle = 'Trần Lê Đình Huy &amp; Nguyễn Thị Thu Hiền — Thiệp Mời Lễ Thành Hôn';
+      const groomTitle = 'Lễ Tân Hôn | Trần Lê Đình Huy &amp; Nguyễn Thị Thu Hiền • 24.01.2027';
+      const groomOgTitle = 'Trần Lê Đình Huy &amp; Nguyễn Thị Thu Hiền — Thiệp Mời Lễ Tân Hôn';
       const groomDesc =
         'Trân trọng kính mời Quý Khách đến dự tiệc mừng Lễ Thành Hôn của Đình Huy &amp; Thu Hiền — 17:30 PM Chủ Nhật, 24.01.2027 tại Nhà Hàng White Palace.';
 

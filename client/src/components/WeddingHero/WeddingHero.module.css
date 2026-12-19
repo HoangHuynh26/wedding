@@ -59,7 +59,8 @@
   z-index: 0;
 }
 
-.hero[data-phase='sealed'] .embossedPicture,
+/* Keep embossedPicture visible in layout behind the opaque z-index:8 envelope so iOS WebKit / Blink
+   decodes & GPU-composites the embossed floral card BEFORE the guest taps to open */
 .hero[data-phase='sealed'] .medallionContent {
   opacity: 0;
   visibility: hidden;
@@ -282,8 +283,7 @@
 .togetherLine,
 .coupleNames,
 .dateText,
-.venueBlock,
-.scrollCue {
+.venueBlock {
   opacity: 0;
   transform: translateY(14px);
   transition: opacity 780ms ease, transform 860ms cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -323,40 +323,45 @@
   transition-delay: 760ms;
 }
 
-.hero[data-revealed='true'] .scrollCue {
-  opacity: 0.72;
-  transform: translateX(-50%) translateY(0);
-  transition-delay: 940ms;
-}
-
-/* Whisper-soft scroll cue at bottom center of hero */
-.scrollCue {
+.moreButton {
   position: absolute;
-  bottom: max(1.1rem, env(safe-area-inset-bottom));
+  bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
   left: 50%;
-  transform: translateX(-50%) translateY(10px);
+  transform: translateX(-50%);
   z-index: 3;
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  margin: 0;
+  padding: 0.35rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
   color: #4f4656;
-  border: 1px solid rgba(79, 70, 86, 0.28);
-  background: rgba(244, 238, 243, 0.42);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  animation: gentleScrollBob 2.8s 1.2s ease-in-out infinite;
+  background: rgba(250, 245, 249, 0.9);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.scrollCue:hover {
-  opacity: 1;
-  background: rgba(244, 238, 243, 0.72);
+@media (max-width: 480px) {
+  .moreButton {
+    bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
-@keyframes gentleScrollBob {
-  0%, 100% { transform: translateX(-50%) translateY(0); }
-  50% { transform: translateX(-50%) translateY(4px); }
+@media (prefers-reduced-motion: no-preference) {
+  .moreButton {
+    animation: moreButtonFadeIn 420ms ease-out both;
+  }
+}
+
+@keyframes moreButtonFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @media (max-width: 375px) {

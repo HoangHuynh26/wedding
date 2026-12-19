@@ -1,29 +1,39 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import weddingConfig from '../../config/weddingConfig';
-import { useLanguage } from '../../context/LanguageContext';
+import { translations, useLanguage } from '../../context/LanguageContext';
 import { sanitizeValidInvitationSearch } from '../../utils/invitationCodec';
 import styles from './NotFound.module.css';
 
 const INVALID_GUEST_MESSAGES = {
-  vi: 'Liên kết thiệp mời cá nhân này không có trong danh sách khách mời hoặc đã bị thay đổi thông tin. Vui lòng mở đúng đường dẫn thiệp mời gốc đã được gửi.',
-  en: 'This personalized invitation link was not found in our guest list or has been modified. Please open the original invitation link sent to you.',
-  zh: '此专属请柬链接未在宾客名单中找到或信息已被更改，请打开向您发送的原始请柬链接。',
+  vi: [
+    'Liên kết thiệp mời cá nhân này không có trong danh sách khách mời hoặc đã bị thay đổi thông tin.',
+    'Vui lòng mở đúng đường dẫn thiệp mời gốc đã được gửi.',
+  ],
+  en: [
+    'This personalized invitation link was not found in our guest list or has been modified.',
+    'Please open the original invitation link sent to you.',
+  ],
+  zh: ['此专属请柬链接未在宾客名单中找到或信息已被更改，请打开向您发送的原始请柬链接。'],
 };
 
 export default function NotFound({ invalidGuestInvitation = false }) {
   const { search } = useLocation();
-  const { t, language, isGroomSide } = useLanguage();
-  const { title, description, backHome } = t.notFound;
+  const { language, isGroomSide, effectivePlaylist } = useLanguage();
+  const languages = language === 'zh' ? ['zh'] : ['vi', 'en'];
   const query = invalidGuestInvitation
     ? language !== 'vi'
       ? `lang=${encodeURIComponent(language)}`
       : ''
-    : sanitizeValidInvitationSearch(search, weddingConfig.playlist, language);
+    : sanitizeValidInvitationSearch(
+        search,
+        effectivePlaylist && effectivePlaylist.length > 0 ? effectivePlaylist : weddingConfig.playlist,
+        language
+      );
   const invitationPath = isGroomSide ? '/chu-re' : '/';
-  const resolvedDescription = invalidGuestInvitation
-    ? INVALID_GUEST_MESSAGES[language] || INVALID_GUEST_MESSAGES.vi
-    : description;
+  const descriptions = languages.map((locale) => (
+    invalidGuestInvitation ? INVALID_GUEST_MESSAGES[locale] : translations[locale].notFound.description
+  ));
 
   return (
     <main id="invitation-not-found" className={styles.page} aria-labelledby="not-found-heading">
@@ -44,20 +54,34 @@ export default function NotFound({ invalidGuestInvitation = false }) {
       <div className={styles.content}>
         <h1 id="not-found-heading" className={styles.heading}>
           <span className={styles.code}>404</span>{' '}
-          <span className={styles.title}>{title}</span>
+          <span className={styles.title}>
+            {languages.map((locale) => (
+              <span key={locale} lang={locale}>{translations[locale].notFound.title}</span>
+            ))}
+          </span>
         </h1>
 
         <div className={styles.divider} aria-hidden="true">
           <span className={styles.rings} />
         </div>
 
-        <p className={styles.description}>{resolvedDescription}</p>
+        <div className={styles.descriptions}>
+          {descriptions[0].map((line, index) => (
+            <p className={styles.description} key={line}>
+              {languages.map((locale, column) => (
+                <span key={locale} lang={locale}>{descriptions[column][index]}</span>
+              ))}
+            </p>
+          ))}
+        </div>
 
         <Link
           className={styles.backLink}
           to={{ pathname: invitationPath, search: query ? `?${query}` : '' }}
         >
-          {backHome}
+          {languages.map((locale) => (
+            <span key={locale} lang={locale}>{translations[locale].notFound.backHome}</span>
+          ))}
         </Link>
       </div>
     </main>

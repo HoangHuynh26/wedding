@@ -398,11 +398,61 @@ export async function renderWeddingQrCardDataUrl({
 }) {
   if (!qrCanvas) throw new Error('QR canvas not ready');
 
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
+  const resolvedDate =
+    String(dateShort || '').trim() || (side === 'groom' ? '24.01.2027' : '17.01.2027');
+  const firstCouple = side === 'groom' ? groomShortName : brideShortName;
+  const secondCouple = side === 'groom' ? brideShortName : groomShortName;
+  const subtitleLine = `${String(firstCouple || '').toUpperCase()}   &   ${String(
+    secondCouple || ''
+  ).toUpperCase()}`;
+  const invitePrefix =
+    lang === 'en' ? 'CORDIALLY INVITED:' : lang === 'zh' ? '诚挚敬邀：' : 'KÍNH MỜI:';
+  const cleanGuest = String(guestName || '').trim();
+  const topQrHeader =
+    lang === 'en' ? 'DIGITAL INVITATION' : lang === 'zh' ? '专属电子请柬' : 'THIỆP MỜI ĐIỆN TỬ';
+  const scanPrompt =
+    lang === 'en'
+      ? 'SCAN QR CODE TO OPEN INVITATION'
+      : lang === 'zh'
+        ? '微信 / 相机扫码开启专属请柬'
+        : 'QUÉT MÃ QR ĐỂ MỞ THIỆP MỜI';
+  const cleanVenue =
+    String(venueHall || '').trim() ||
+    (side === 'groom' ? 'Nhà hàng White Palace' : 'Tư gia Nhà Gái');
+  const localizedFrom =
+    inviter && String(inviter).trim() ? localizeInviterName(inviter, lang) : '';
+  const fromPrefix = lang === 'en' ? 'From: ' : lang === 'zh' ? '敬邀：' : 'Từ: ';
+  const fullFromLine = localizedFrom ? `${fromPrefix}${localizedFrom}` : '';
+
+  // Explicitly trigger browser font loading for every face + unicode subset used on the canvas
+  // (document.fonts.ready alone skips unused @font-face rules on /admin, causing the first card
+  // to fall back to bold Georgia while subsequent cards switch to a lighter webfont).
+  if (typeof document !== 'undefined' && document.fonts) {
     try {
+      const sampleText = `${resolvedDate}${subtitleLine}${invitePrefix}${cleanGuest}${topQrHeader}${scanPrompt}${cleanVenue}${fullFromLine}${monogram || 'HH'}ÁÀẢÃẠĂẮẰẲẴẶÂẤẦẨẪẬĐÉÈẺẼẸÊẾỀỂỄỆÍÌỈĨỊÓÒỎÕỌÔỐỒỔỖỘƠỚỜỞỠỢÚÙỦŨỤƯỨỪỬỮỰÝỲỶỸỴ`;
+      const fontSpecs =
+        lang === 'zh'
+          ? [
+              '600 54px "Playfair Display"',
+              '500 22px "Noto Serif SC"',
+              '600 25px "Noto Serif SC"',
+              '700 42px "Noto Serif SC"',
+            ]
+          : [
+              '600 54px "Playfair Display"',
+              '600 22px "Playfair Display"',
+              'italic 700 48px "Playfair Display"',
+              'italic 700 29px "Playfair Display"',
+              '600 20px "Cormorant Garamond"',
+              'italic 600 24px "Cormorant Garamond"',
+              '600 22px "Cormorant Garamond"',
+            ];
       await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => window.setTimeout(resolve, 800)),
+        Promise.allSettled([
+          ...fontSpecs.map((spec) => document.fonts.load(spec, sampleText)),
+          document.fonts.ready,
+        ]),
+        new Promise((resolve) => window.setTimeout(resolve, 2500)),
       ]);
     } catch {
       // continue with available fonts
@@ -440,26 +490,17 @@ export async function renderWeddingQrCardDataUrl({
   drawRaisedEmbossedMonogram(ctx, monogram || 'HH', mainCenterX, 366);
 
   // 4. Side-specific Wedding Date right below the embossed HH (Bride: 17.01.2027 | Groom: 24.01.2027)
-  const resolvedDate =
-    String(dateShort || '').trim() || (side === 'groom' ? '24.01.2027' : '17.01.2027');
-
   ctx.save();
-  ctx.font = '500 54px "Playfair Display", "Cormorant Garamond", Georgia, serif';
+  ctx.font = '600 54px "Playfair Display", Georgia, serif';
   drawRaisedTrackedText(ctx, resolvedDate, mainCenterX, 642, 4.2, 'center', PALETTE.inkPrimary);
   ctx.restore();
 
   // Couple names ONLY beneath the date (no ceremony title like "Lễ Thành Hôn" / "Lễ Vu Quy")
-  const firstCouple = side === 'groom' ? groomShortName : brideShortName;
-  const secondCouple = side === 'groom' ? brideShortName : groomShortName;
-  const subtitleLine = `${String(firstCouple || '').toUpperCase()}   &   ${String(
-    secondCouple || ''
-  ).toUpperCase()}`;
-
   ctx.save();
   ctx.font =
     lang === 'zh'
       ? '500 22px "Noto Serif SC", "Playfair Display", serif'
-      : '500 20px "Cormorant Garamond", "Playfair Display", Georgia, serif';
+      : '600 20px "Cormorant Garamond", "Playfair Display", Georgia, serif';
   drawRaisedTrackedText(
     ctx,
     subtitleLine,
@@ -472,8 +513,6 @@ export async function renderWeddingQrCardDataUrl({
   ctx.restore();
 
   // 5. Bottom "KÍNH MỜI: ........................................" with Personalized Guest Name
-  const invitePrefix =
-    lang === 'en' ? 'CORDIALLY INVITED:' : lang === 'zh' ? '诚挚敬邀：' : 'KÍNH MỜI:';
   const lineY = 954;
   const leftMarginX = 112;
   const rightLineEndX = 1046;
@@ -482,7 +521,7 @@ export async function renderWeddingQrCardDataUrl({
   ctx.font =
     lang === 'zh'
       ? '500 23px "Noto Serif SC", serif'
-      : 'italic 500 24px "Cormorant Garamond", "Playfair Display", Georgia, serif';
+      : 'italic 600 24px "Cormorant Garamond", "Playfair Display", Georgia, serif';
 
   const prefixTracking = lang === 'zh' ? 2.5 : 2.2;
   const prefixWidth = measureTrackedTextWidth(ctx, invitePrefix, prefixTracking);
@@ -500,19 +539,18 @@ export async function renderWeddingQrCardDataUrl({
   ctx.stroke();
   ctx.restore();
 
-  // Render Guest Name gracefully centered above the invitation line in raised cocoa ink
-  const cleanGuest = String(guestName || '').trim();
+  // Render Guest Name gracefully centered above the invitation line in bold raised cocoa ink
   if (cleanGuest) {
     const availLineW = rightLineEndX - ruleStartX - 32;
-    let fontSize = lang === 'zh' ? 42 : 48;
+    let fontSize = lang === 'zh' ? 42 : 44;
     const setGuestFont = (sz) => {
       ctx.font =
         lang === 'zh'
-          ? `500 ${sz}px "Noto Serif SC", "Cormorant Garamond", serif`
-          : `italic 600 ${sz}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
+          ? `700 ${sz}px "Noto Serif SC", "Cormorant Garamond", serif`
+          : `italic 700 ${sz}px "Playfair Display", Georgia, serif`;
     };
     setGuestFont(fontSize);
-    while (fontSize > 24 && ctx.measureText(cleanGuest).width > availLineW) {
+    while (fontSize > 22 && ctx.measureText(cleanGuest).width > availLineW) {
       fontSize -= 2;
       setGuestFont(fontSize);
     }
@@ -535,8 +573,6 @@ export async function renderWeddingQrCardDataUrl({
   const maxRightTextW = width - 28 - foldX - 48; // ~476px safe inner width
 
   // Enlarged Top QR Header ("THIỆP MỜI ĐIỆN TỬ")
-  const topQrHeader =
-    lang === 'en' ? 'DIGITAL INVITATION' : lang === 'zh' ? '专属电子请柬' : 'THIỆP MỜI ĐIỆN TỬ';
   ctx.save();
   let headerFontSz = lang === 'zh' ? 25 : 22;
   let headerTracking = lang === 'zh' ? 4.0 : 3.8;
@@ -641,13 +677,6 @@ export async function renderWeddingQrCardDataUrl({
   ctx.restore();
 
   // Enlarged Scan Instruction, Venue Caption & Inviter below the QR Frame
-  const scanPrompt =
-    lang === 'en'
-      ? 'SCAN QR CODE TO OPEN INVITATION'
-      : lang === 'zh'
-        ? '微信 / 相机扫码开启专属请柬'
-        : 'QUÉT MÃ QR ĐỂ MỞ THIỆP MỜI';
-
   ctx.save();
   let scanSz = lang === 'zh' ? 23 : 20;
   let scanTracking = lang === 'zh' ? 2.4 : 2.4;
@@ -673,18 +702,15 @@ export async function renderWeddingQrCardDataUrl({
     PALETTE.inkPrimary
   );
 
-  const cleanVenue =
-    String(venueHall || '').trim() ||
-    (side === 'groom' ? 'Nhà hàng White Palace' : 'Tư gia Nhà Gái');
-  let venueSz = lang === 'zh' ? 25 : 29;
+  let venueSz = lang === 'zh' ? 25 : 27;
   const setVenueFont = (sz) => {
     ctx.font =
       lang === 'zh'
-        ? `500 ${sz}px "Noto Serif SC", serif`
-        : `italic 600 ${sz}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
+        ? `600 ${sz}px "Noto Serif SC", serif`
+        : `italic 700 ${sz}px "Playfair Display", Georgia, serif`;
   };
   setVenueFont(venueSz);
-  while (venueSz > 18 && ctx.measureText(cleanVenue).width > maxRightTextW) {
+  while (venueSz > 17 && ctx.measureText(cleanVenue).width > maxRightTextW) {
     venueSz -= 1;
     setVenueFont(venueSz);
   }
@@ -698,16 +724,13 @@ export async function renderWeddingQrCardDataUrl({
     PALETTE.inkDeep
   );
 
-  if (inviter && String(inviter).trim()) {
-    const localizedFrom = localizeInviterName(inviter, lang);
-    const fromPrefix = lang === 'en' ? 'From: ' : lang === 'zh' ? '敬邀：' : 'Từ: ';
-    const fullFromLine = `${fromPrefix}${localizedFrom}`;
+  if (fullFromLine) {
     let fromSz = lang === 'zh' ? 21 : 22;
     const setFromFont = (sz) => {
       ctx.font =
         lang === 'zh'
           ? `500 ${sz}px "Noto Serif SC", serif`
-          : `500 ${sz}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
+          : `600 ${sz}px "Cormorant Garamond", "Playfair Display", Georgia, serif`;
     };
     setFromFont(fromSz);
     while (fromSz > 16 && ctx.measureText(fullFromLine).width > maxRightTextW) {
