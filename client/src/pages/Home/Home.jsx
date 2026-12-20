@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { MapPin, Phone, Volume2 } from 'lucide-react';
 import Contact from '../../components/Contact/Contact';
 import Countdown from '../../components/Countdown/Countdown';
 import countdownPlaqueUrl from '../../components/Countdown/countdown-plaque.webp';
@@ -162,29 +163,47 @@ export default function WeddingExperience() {
     };
   }, [requiresGuestDbVerification, verificationParams]);
 
-  // Count guest view once per visit for personalized invitations (never counts Admin or preview iframe)
+  // Count guest view once per visit for personalized invitations (never counts Admin or preview iframe).
+  // Fires immediately upon first DB verification pass (even if URL params are being canonicalized).
   const trackedViewKeyRef = useRef('');
+  const isVerifiedPersonalizedCard = requiresGuestDbVerification
+    ? verifiedInvitation?.valid === true
+    : guestDbState === 'valid';
+  const resolvedInviteIdForView = String(inviteId || verifiedInvitation?.id || '').trim();
+  const resolvedGuestNameForView = String(
+    currentDetails?.guestName || verifiedInvitation?.guestName || guestName || ''
+  ).trim();
   useEffect(() => {
-    if (isPreviewEmbed || !isQueryValid || guestDbState !== 'valid') return;
-    const cleanId = String(inviteId || '').trim();
-    const cleanGuest = String(guestName || '').trim();
-    if (!cleanId && !cleanGuest) return;
-    const viewKey = `${side}|${cleanId}|${cleanGuest}`;
+    if (isPreviewEmbed || !isQueryValid || !requiresGuestDbVerification || !isVerifiedPersonalizedCard) return;
+    if (!resolvedInviteIdForView && !resolvedGuestNameForView) return;
+    const viewKey = `${side}|${resolvedInviteIdForView || resolvedGuestNameForView}`;
     if (trackedViewKeyRef.current === viewKey) return;
     trackedViewKeyRef.current = viewKey;
-    void trackGuestInvitationView({ side, inviteId: cleanId, guestName: cleanGuest });
-  }, [isPreviewEmbed, isQueryValid, guestDbState, side, inviteId, guestName]);
+    void trackGuestInvitationView({
+      side,
+      inviteId: resolvedInviteIdForView,
+      guestName: resolvedGuestNameForView,
+    });
+  }, [
+    isPreviewEmbed,
+    isQueryValid,
+    requiresGuestDbVerification,
+    isVerifiedPersonalizedCard,
+    side,
+    resolvedInviteIdForView,
+    resolvedGuestNameForView,
+  ]);
 
-  // Count site visits for default link (/) and groom link (/chu-re), excluding Admin & preview iframe
+  // Count site visits ONLY for non-personalized public links (/ default & /chu-re),
+  // strictly excluding personalized invitations, Admin sessions, and preview iframes.
   const trackedSiteVisitRef = useRef('');
   useEffect(() => {
-    if (isPreviewEmbed || !isQueryValid) return;
-    if (requiresGuestDbVerification && guestDbState !== 'valid') return;
+    if (isPreviewEmbed || !isQueryValid || isPersonalizedLink) return;
     const visitKey = side === 'groom' ? 'groom' : 'bride';
     if (trackedSiteVisitRef.current === visitKey) return;
     trackedSiteVisitRef.current = visitKey;
     void trackSiteVisit(visitKey);
-  }, [isPreviewEmbed, isQueryValid, requiresGuestDbVerification, guestDbState, side]);
+  }, [isPreviewEmbed, isQueryValid, isPersonalizedLink, side]);
 
   const [phase, setPhase] = useState(() => (destination || isPreviewEmbed ? 'open' : 'sealed'));
   const [belowFoldMounted, setBelowFoldMounted] = useState(() =>
@@ -598,6 +617,7 @@ export default function WeddingExperience() {
     visible: false,
     isTouch: false,
   });
+  const [guideAnchors, setGuideAnchors] = useState(null);
   const scrollGuideTimersRef = useRef([]);
 
   const clearScrollGuideTimers = useCallback(() => {
@@ -612,6 +632,7 @@ export default function WeddingExperience() {
     setScrollGuideState((prev) => (prev.mounted ? { ...prev, visible: false } : prev));
     const unmountTimer = window.setTimeout(() => {
       setScrollGuideState({ mounted: false, visible: false, isTouch: false });
+      setGuideAnchors(null);
     }, 340);
     scrollGuideTimersRef.current.push(unmountTimer);
   }, [clearScrollGuideTimers]);
@@ -625,46 +646,150 @@ export default function WeddingExperience() {
       const fadeInTimer = window.setTimeout(() => {
         setScrollGuideState((prev) => (prev.mounted ? { ...prev, visible: true } : prev));
       }, 24);
-      const autoFadeTimer = window.setTimeout(() => {
-        dismissScrollGuide();
-      }, 3600);
-      scrollGuideTimersRef.current.push(fadeInTimer, autoFadeTimer);
+      scrollGuideTimersRef.current.push(fadeInTimer);
     }, 220);
     scrollGuideTimersRef.current.push(showDelay);
-  }, [isPreviewEmbed, clearScrollGuideTimers, dismissScrollGuide]);
+  }, [isPreviewEmbed, clearScrollGuideTimers]);
 
   useEffect(() => () => clearScrollGuideTimers(), [clearScrollGuideTimers]);
 
+  // Spotlight the real Call, Directions & Audio buttons above the dark overlay while the guide is visible
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.body.classList.toggle('scroll-guide-active', scrollGuideState.visible);
+    return () => {
+      document.body.classList.remove('scroll-guide-active');
+    };
+  }, [scrollGuideState.visible]);
+
+  // Measure real button coordinates so coach-mark arrows point directly at Call, Directions & Audio
+  useEffect(() => {
+    if (!scrollGuideState.mounted || typeof window === 'undefined') return undefined;
+
+    const measureAnchors = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const readRect = (id) => {
+        const el = document.getElementById(id);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        return {
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height,
+          cx: r.left + r.width / 2,
+          cy: r.top + r.height / 2,
+        };
+      };
+      setGuideAnchors({
+        vw,
+        vh,
+        call: readRect('mobile-call-action-btn'),
+        directions: readRect('mobile-directions-action-btn'),
+        music: readRect('wedding-music-btn'),
+      });
+    };
+
+    const raf1 = window.requestAnimationFrame(measureAnchors);
+    const t1 = window.setTimeout(measureAnchors, 120);
+    const t2 = window.setTimeout(measureAnchors, 320);
+    window.addEventListener('resize', measureAnchors);
+    window.addEventListener('orientationchange', measureAnchors);
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.removeEventListener('resize', measureAnchors);
+      window.removeEventListener('orientationchange', measureAnchors);
+    };
+  }, [scrollGuideState.mounted]);
+
+  // Never auto-dismiss or dismiss on tap/click:
+  // - On mobile & tablet (touch): ONLY dismiss when the guest swipes UP
+  // - On desktop: ONLY dismiss when the guest scrolls (mouse wheel / trackpad / scroll keys)
   useEffect(() => {
     if (!scrollGuideState.mounted) return undefined;
 
     let armed = false;
+    let touchStartY = null;
     const armTimer = window.setTimeout(() => {
       armed = true;
-    }, 320);
+    }, 520);
 
-    const onUserInteract = () => {
+    const onTouchStart = (e) => {
       if (!armed) return;
-      dismissScrollGuide();
+      if (e.touches && e.touches.length > 0) {
+        touchStartY = e.touches[0].clientY;
+      }
     };
-    const onKeyDown = (e) => {
+
+    const onTouchMove = (e) => {
+      if (!armed || touchStartY === null) return;
+      if (e.touches && e.touches.length > 0) {
+        const deltaUp = touchStartY - e.touches[0].clientY;
+        if (deltaUp >= 22) {
+          touchStartY = null;
+          dismissScrollGuide();
+        }
+      }
+    };
+
+    const onTouchEnd = () => {
+      touchStartY = null;
+    };
+
+    const onWheel = (e) => {
       if (!armed) return;
-      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space', ' ', 'Escape'].includes(e.key)) {
+      if (Math.abs(e.deltaY) >= 4) {
         dismissScrollGuide();
       }
     };
 
-    window.addEventListener('wheel', onUserInteract, { passive: true });
-    window.addEventListener('touchmove', onUserInteract, { passive: true });
-    window.addEventListener('keydown', onKeyDown);
+    const onKeyDown = (e) => {
+      if (!armed) return;
+      if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space', ' '].includes(e.key)) {
+        dismissScrollGuide();
+      }
+    };
+
+    const onSpotlightButtonClick = (e) => {
+      if (!(e.target instanceof Element)) return;
+      if (
+        e.target.closest('#mobile-call-action-btn') ||
+        e.target.closest('#mobile-directions-action-btn') ||
+        e.target.closest('#wedding-music-btn')
+      ) {
+        dismissScrollGuide();
+      }
+    };
+
+    document.addEventListener('click', onSpotlightButtonClick, true);
+    if (scrollGuideState.isTouch) {
+      window.addEventListener('touchstart', onTouchStart, { passive: true });
+      window.addEventListener('touchmove', onTouchMove, { passive: true });
+      window.addEventListener('touchend', onTouchEnd, { passive: true });
+      window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    } else {
+      window.addEventListener('wheel', onWheel, { passive: true });
+      window.addEventListener('keydown', onKeyDown);
+    }
 
     return () => {
       window.clearTimeout(armTimer);
-      window.removeEventListener('wheel', onUserInteract);
-      window.removeEventListener('touchmove', onUserInteract);
+      document.removeEventListener('click', onSpotlightButtonClick, true);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [scrollGuideState.mounted, dismissScrollGuide]);
+  }, [scrollGuideState.mounted, scrollGuideState.isTouch, dismissScrollGuide]);
 
   function openInvitation() {
     if (
@@ -727,7 +852,7 @@ export default function WeddingExperience() {
         <>
           {!isPreviewEmbed && <CursorEffect />}
           <MusicButton />
-          <MobileQuickActions />
+          <MobileQuickActions forceVisible={scrollGuideState.mounted} />
 
           {/* Step 5A: Twilight Dusty Slate-Lavender Countdown Band (Images 9–11) */}
           {sectionVisibility?.countdown !== false && <Countdown />}
@@ -758,7 +883,6 @@ export default function WeddingExperience() {
             className={`scroll-guide-overlay ${scrollGuideState.visible ? 'scroll-guide-visible' : ''}`}
             role="status"
             aria-live="polite"
-            onClick={dismissScrollGuide}
           >
             <div className="scroll-guide-content">
               <div className="scroll-guide-visual" aria-hidden="true">
@@ -835,6 +959,108 @@ export default function WeddingExperience() {
                   : t.hero?.scrollDownHint || 'Cuộn xuống để xem tiếp nội dung thiệp'}
               </p>
             </div>
+
+            {/* Coach-mark callouts pointing directly at Call, Directions & Audio buttons */}
+            {guideAnchors && (
+              <div className="scroll-guide-callouts" aria-hidden="true">
+                {guideAnchors.call && (
+                  <>
+                    <span
+                      className="scroll-guide-stem scroll-guide-stem-vertical"
+                      style={{
+                        left: `${Math.round(guideAnchors.call.cx)}px`,
+                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.call.top + 10)}px`,
+                        height: '76px',
+                      }}
+                    />
+                    <div
+                      className="scroll-guide-badge"
+                      style={{
+                        left: `${Math.max(10, Math.round(guideAnchors.call.left))}px`,
+                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.call.top + 88)}px`,
+                      }}
+                    >
+                      <Phone size={13} />
+                      <span>{t.quickActions?.guideCallHint || 'Gọi điện / Zalo'}</span>
+                    </div>
+                  </>
+                )}
+
+                {guideAnchors.directions && (
+                  <>
+                    <span
+                      className="scroll-guide-stem scroll-guide-stem-vertical"
+                      style={{
+                        left: `${Math.round(guideAnchors.directions.cx)}px`,
+                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.directions.top + 10)}px`,
+                        height: '18px',
+                      }}
+                    />
+                    <div
+                      className="scroll-guide-badge"
+                      style={{
+                        left: `${Math.max(
+                          Math.round((guideAnchors.call?.cx || 54) + 22),
+                          Math.min(
+                            Math.round(guideAnchors.directions.cx - 64),
+                            Math.round((guideAnchors.music?.cx || guideAnchors.vw - 34) - 165)
+                          )
+                        )}px`,
+                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.directions.top + 30)}px`,
+                      }}
+                    >
+                      <MapPin size={13} />
+                      <span>{t.quickActions?.guideDirectionsHint || 'Bản đồ chỉ đường'}</span>
+                    </div>
+                  </>
+                )}
+
+                {guideAnchors.music &&
+                  (guideAnchors.vw >= 768 ? (
+                    <>
+                      <span
+                        className="scroll-guide-stem scroll-guide-stem-horizontal"
+                        style={{
+                          right: `${Math.round(guideAnchors.vw - guideAnchors.music.left + 10)}px`,
+                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.cy)}px`,
+                          width: '22px',
+                        }}
+                      />
+                      <div
+                        className="scroll-guide-badge scroll-guide-badge-side"
+                        style={{
+                          right: `${Math.round(guideAnchors.vw - guideAnchors.music.left + 36)}px`,
+                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.cy)}px`,
+                        }}
+                      >
+                        <Volume2 size={13} />
+                        <span>{t.quickActions?.guideAudioHint || 'Bật / Tắt âm thanh'}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        className="scroll-guide-stem scroll-guide-stem-vertical"
+                        style={{
+                          left: `${Math.round(guideAnchors.music.cx)}px`,
+                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.top + 10)}px`,
+                          height: '76px',
+                        }}
+                      />
+                      <div
+                        className="scroll-guide-badge"
+                        style={{
+                          right: '10px',
+                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.top + 88)}px`,
+                        }}
+                      >
+                        <Volume2 size={13} />
+                        <span>{t.quickActions?.guideAudioHint || 'Bật / Tắt âm thanh'}</span>
+                      </div>
+                    </>
+                  ))}
+              </div>
+            )}
           </div>,
           document.body
         )}

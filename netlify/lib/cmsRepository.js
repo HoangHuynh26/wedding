@@ -1100,7 +1100,17 @@ async function incrementInvitationView({ side = 'bride', inviteId = '', guestNam
       const { rows } = await query(
         `WITH matched AS (
            SELECT id FROM wedding_cms_invitations
-           WHERE side = $1 AND lower(btrim(COALESCE(guest_name, invitation->>'guestName', ''))) = lower(btrim($2))
+           WHERE side = $1
+             AND (
+               lower(btrim(COALESCE(guest_name, invitation->>'guestName', ''))) = lower(btrim($2))
+               OR EXISTS (
+                 SELECT 1 FROM jsonb_array_elements_text(
+                   CASE WHEN jsonb_typeof(invitation->'previousGuestNames') = 'array'
+                     THEN invitation->'previousGuestNames' ELSE '[]'::jsonb END
+                 ) AS alias(value)
+                 WHERE lower(btrim(alias.value)) = lower(btrim($2))
+               )
+             )
            ORDER BY created_at DESC, id DESC
            LIMIT 1
          )
@@ -1627,18 +1637,19 @@ async function getPersonalizedInvitationById({ inviteId, side }) {
 
 function resolvedPersonalization(cards) {
   if (!cards.length) return { valid: false };
+  const singleId = cards.length === 1 && cards[0]?.id ? String(cards[0].id) : undefined;
   const invitation = invitationPersonalization(cards[0]);
   if (cards.every((card) =>
     card.guestName === invitation.guestName && card.inviter === invitation.inviter &&
     card.lang === invitation.lang && card.songId === invitation.songId
   )) {
-    return { valid: true, guestName: invitation.guestName, invitation };
+    return { valid: true, ...(singleId ? { id: singleId } : {}), guestName: invitation.guestName, invitation };
   }
   // A legacy URL may identify multiple cards with different current details.
   if (cards.every((card) => card.guestName === invitation.guestName)) {
-    return { valid: true, guestName: invitation.guestName };
+    return { valid: true, ...(singleId ? { id: singleId } : {}), guestName: invitation.guestName };
   }
-  return { valid: true };
+  return { valid: true, ...(singleId ? { id: singleId } : {}) };
 }
 
 async function resolveVerifiedInvitation({ side = 'bride', guestName = '', inviter = '', lang = 'vi', songId = '', inviteId }) {

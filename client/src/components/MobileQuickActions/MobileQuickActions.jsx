@@ -13,11 +13,12 @@ function formatZaloDigits(rawPhone, fallbackPhone) {
   return digits || fallbackPhone;
 }
 
-export default function MobileQuickActions() {
+export default function MobileQuickActions({ forceVisible = false }) {
   const { t, bride, groom, isGroomSide, venueConfig } = useLanguage();
   const venue = venueConfig || weddingConfig.venue;
   const [isVisible, setIsVisible] = useState(false);
   const [isCallOpen, setIsCallOpen] = useState(false);
+  const showActionsBar = isVisible || forceVisible;
 
   const contactItems = isGroomSide
     ? [
@@ -56,7 +57,7 @@ export default function MobileQuickActions() {
     <div className={styles.mobileActionsContainer}>
       {/* 1. Floating Action Pill Frame */}
       <AnimatePresence>
-        {isVisible && (
+        {showActionsBar && (
           <motion.aside
             key="mobile-quick-actions-bar"
             className={styles.actionPillFrame}
@@ -104,7 +105,7 @@ export default function MobileQuickActions() {
 
       {/* 2. Popover Contacts — Bride First, Groom Second */}
       <AnimatePresence>
-        {isVisible && isCallOpen && (
+        {showActionsBar && isCallOpen && (
           <>
             <motion.div
               className={styles.backdrop}

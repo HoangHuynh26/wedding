@@ -46,6 +46,10 @@ export default function WeddingEnvelope({
   const pocketImgRef = React.useRef(null);
   const flapImgRef = React.useRef(null);
   const sealImgRef = React.useRef(null);
+  const stageRef = React.useRef(null);
+  const cursorPillRef = React.useRef(null);
+  const pointerRafRef = React.useRef(0);
+  const pointerCoordsRef = React.useRef({ x: 0, y: 0, active: false });
   const onLayersReadyRef = React.useRef(onLayersReadyChange);
   onLayersReadyRef.current = onLayersReadyChange;
 
@@ -54,6 +58,7 @@ export default function WeddingEnvelope({
   const [sealReady, setSealReady] = React.useState(false);
   const [curtainReady, setCurtainReady] = React.useState(false);
   const [bowReady, setBowReady] = React.useState(false);
+  const [mouseInside, setMouseInside] = React.useState(false);
 
   const decodeImg = React.useCallback((el, markDone) => {
     if (!el) {
@@ -118,7 +123,60 @@ export default function WeddingEnvelope({
   const canOpen = sealed && allReadyToOpen;
   const weaveSrc = media?.mother_of_pearl_bg?.src || '/mauve-theme/mother-of-pearl.webp';
   const tapLabel = t.envelope?.tapToOpen || weddingConfig.invitation.openLabel;
+  const desktopClickLabel = t.envelope?.clickToOpen || 'Bấm vào để mở thiệp';
+  const mobileTouchLabel = t.envelope?.touchToOpen || 'Chạm để mở thiệp';
   const loadingLabel = t.envelope?.loadingLabel || 'Đang tải thiệp mời';
+
+  const syncCursorPillPosition = React.useCallback(() => {
+    pointerRafRef.current = 0;
+    const pill = cursorPillRef.current;
+    const stage = stageRef.current;
+    if (!pill || !stage || !pointerCoordsRef.current.active) return;
+
+    const rect = stage.getBoundingClientRect();
+    const localX = pointerCoordsRef.current.x - rect.left;
+    const localY = pointerCoordsRef.current.y - rect.top;
+    const pillW = pill.offsetWidth || 180;
+    const pillH = pill.offsetHeight || 36;
+
+    const offsetX = localX + pillW + 28 > rect.width ? -(pillW + 14) : 16;
+    const offsetY = localY + pillH + 24 > rect.height ? -(pillH + 12) : 18;
+    const tx = Math.max(8, Math.min(rect.width - pillW - 8, localX + offsetX));
+    const ty = Math.max(8, Math.min(rect.height - pillH - 8, localY + offsetY));
+
+    pill.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (pointerRafRef.current) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+      }
+    };
+  }, []);
+
+  const handleStagePointerMove = React.useCallback(
+    (e) => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
+      const wasActive = pointerCoordsRef.current.active;
+      pointerCoordsRef.current = { x: e.clientX, y: e.clientY, active: true };
+      if (!wasActive) {
+        syncCursorPillPosition();
+        setMouseInside(true);
+        return;
+      }
+      if (!pointerRafRef.current) {
+        pointerRafRef.current = window.requestAnimationFrame(syncCursorPillPosition);
+      }
+    },
+    [syncCursorPillPosition]
+  );
+
+  const handleStagePointerLeave = React.useCallback((e) => {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    pointerCoordsRef.current.active = false;
+    setMouseInside(false);
+  }, []);
 
   return (
     <section
@@ -128,7 +186,12 @@ export default function WeddingEnvelope({
       data-can-open={canOpen ? 'true' : 'false'}
       aria-labelledby={headingId}
     >
-      <div className={styles.folioStage}>
+      <div
+        ref={stageRef}
+        className={styles.folioStage}
+        onPointerMove={handleStagePointerMove}
+        onPointerLeave={handleStagePointerLeave}
+      >
         <div className={styles.silkVeilSystem} aria-hidden="true">
           <OrganzaWrap opening={!sealed} weaveSrc={weaveSrc} onReady={handleCurtainReady} />
           <OrganzaBow opening={!sealed} onReady={handleBowReady} />
@@ -185,6 +248,7 @@ export default function WeddingEnvelope({
 
             {/* Organic Vertical-Oval Satin Mauve-Taupe Wax Seal HH at the V-flap tip */}
             <div className={styles.waxSealAnchor}>
+              <span className={styles.waxSealTouchHalo} aria-hidden="true" />
               <div className={styles.waxSealWrap}>
                 <img
                   ref={sealImgRef}
@@ -238,6 +302,67 @@ export default function WeddingEnvelope({
             <strong className={styles.guestNameLine}>{guestName}</strong>
           </div>
         )}
+
+        {/* Mobile & Tablet Touch-to-Open Prompt (visible on coarse/touch screens while sealed) */}
+        {envelopeReady && (
+          <div
+            className={`${styles.touchOpenPrompt} ${
+              !sealed ? styles.promptHidden : ''
+            }`}
+            data-ready={canOpen ? 'true' : 'false'}
+            aria-hidden="true"
+          >
+            {canOpen ? (
+              <>
+                <span className={styles.touchRippleIcon}>
+                  <span className={styles.touchRippleRing} />
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M8 13V4.5a1.5 1.5 0 0 1 3 0V12" />
+                    <path d="M11 11.5v-2a1.5 1.5 0 0 1 3 0V12" />
+                    <path d="M14 10.5a1.5 1.5 0 0 1 3 0V12" />
+                    <path d="M17 11.5a1.5 1.5 0 0 1 3 0V16a6 6 0 0 1-6 6h-2 .208a6 6 0 0 1-5.012-2.7L5 16.5a1.5 1.5 0 0 1 2.38-1.82L8 15.5" />
+                  </svg>
+                </span>
+                <span className={styles.touchPromptText}>{mobileTouchLabel}</span>
+              </>
+            ) : (
+              <>
+                <span className={styles.loadingSpinner} />
+                <span className={styles.touchPromptText}>{loadingLabel}</span>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Desktop Mouse-Follower Pill ("Bấm vào để mở thiệp" tracking pointer smoothly) */}
+        <div
+          ref={cursorPillRef}
+          className={`${styles.cursorFollowPill} ${
+            sealed && envelopeReady && mouseInside ? styles.cursorFollowPillVisible : ''
+          }`}
+          aria-hidden="true"
+        >
+          {canOpen ? (
+            <>
+              <span className={styles.cursorSparkleDot} />
+              <span>{desktopClickLabel}</span>
+            </>
+          ) : (
+            <>
+              <span className={styles.loadingSpinnerDark} />
+              <span>{loadingLabel}</span>
+            </>
+          )}
+        </div>
 
         {/* Full accessible tap trigger over the sealed envelope & wax seal — strictly locked until 100% loaded */}
         <button

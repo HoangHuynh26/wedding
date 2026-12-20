@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useLanguage } from '../../context/LanguageContext';
 import { DEFAULT_MEDIA_SLOTS } from '../../store/cmsStore';
+import { DIAMOND_FRAME_URI } from '../../assets/diamondFrameData';
 import weddingConfig from '../../config/weddingConfig';
 import styles from './ScratchReveal.module.css';
 
@@ -315,7 +316,18 @@ export default function ScratchReveal() {
       {/* Photorealistic 3D Hand-Set Crystal Rhinestone & Pearl Frame directly on the main Mother-of-Pearl background */}
       <div className={styles.jeweledStage}>
         <img
-          src={media?.jeweled_frame?.src || DEFAULT_MEDIA_SLOTS.jeweled_frame.src}
+          src={
+            (media?.jeweled_frame?.src || DEFAULT_MEDIA_SLOTS.jeweled_frame.src).startsWith(
+              '/mauve-theme/diamond-station-frame.webp'
+            )
+              ? DIAMOND_FRAME_URI
+              : media?.jeweled_frame?.src || DIAMOND_FRAME_URI
+          }
+          onError={(e) => {
+            if (e.currentTarget.src !== DIAMOND_FRAME_URI) {
+              e.currentTarget.src = DIAMOND_FRAME_URI;
+            }
+          }}
           alt=""
           className={styles.jeweledFrameImg}
           loading="eager"

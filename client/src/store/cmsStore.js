@@ -1680,6 +1680,7 @@ export async function verifyGuestInvitation({
     : null;
   const result = {
     valid,
+    id: typeof res?.data?.id === 'string' ? res.data.id.trim() : '',
     guestName: typeof res?.data?.guestName === 'string' ? res.data.guestName.trim() : '',
     invitation,
   };
@@ -1860,14 +1861,25 @@ export async function trackGuestInvitationView({ side = 'bride', inviteId = '', 
   const cleanGuest = String(guestName || '').trim();
   if (!cleanId && !cleanGuest) return { counted: false };
 
+  const payload = {
+    side: side === 'groom' ? 'groom' : 'bride',
+    inviteId: cleanId,
+    guestName: cleanGuest,
+  };
+
   try {
-    const { data } = await api.post('/api/cms/track-view', {
-      side: side === 'groom' ? 'groom' : 'bride',
-      inviteId: cleanId,
-      guestName: cleanGuest,
-    });
+    const { data } = await api.post('/api/cms/track-view', payload);
     return data || { counted: false };
-  } catch {
+  } catch (error) {
+    const status = error?.response?.status;
+    if (!error?.response || status === 502 || status === 503 || status === 504) {
+      try {
+        const { data } = await api.post('/api/cms/track-view', payload);
+        return data || { counted: false };
+      } catch {
+        return { counted: false };
+      }
+    }
     return { counted: false };
   }
 }
@@ -1887,8 +1899,7 @@ export async function trackSiteVisit(pageKey = 'bride') {
     // ignore storage errors
   }
 
-  try {
-    const { data } = await api.post('/api/cms/track-visit', { pageKey: cleanKey });
+  const markSessionCounted = (data) => {
     if (data?.counted) {
       try {
         window.sessionStorage?.setItem(storageKey, '1');
@@ -1897,13 +1908,27 @@ export async function trackSiteVisit(pageKey = 'bride') {
       }
     }
     return data || { counted: false };
-  } catch {
+  };
+
+  try {
+    const { data } = await api.post('/api/cms/track-visit', { pageKey: cleanKey });
+    return markSessionCounted(data);
+  } catch (error) {
+    const status = error?.response?.status;
+    if (!error?.response || status === 502 || status === 503 || status === 504) {
+      try {
+        const { data } = await api.post('/api/cms/track-visit', { pageKey: cleanKey });
+        return markSessionCounted(data);
+      } catch {
+        return { counted: false };
+      }
+    }
     return { counted: false };
   }
 }
 
 export async function fetchSiteVisits() {
-  const { data } = await api.get('/api/cms/visits');
+  const { data } = await adminRequest(api.get('/api/cms/visits', adminOptions()));
   return (
     data?.visits || {
       bride: { viewCount: 0, lastViewedAt: null },
