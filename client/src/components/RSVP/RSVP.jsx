@@ -5,6 +5,7 @@ import rsvpService from '../../services/rsvpService';
 import { useLanguage } from '../../context/LanguageContext';
 import useInvitationParams from '../../hooks/useInvitationParams';
 import { triggerCelebrationFireworks } from '../Fireworks/Fireworks';
+import { GRATITUDE_PAPER_URI } from '../../assets/gratitudeDecorData';
 import WeddingWishes from './WeddingWishes';
 import styles from './RSVP.module.css';
 
@@ -561,6 +562,13 @@ export default function RSVP() {
       className={`${styles.rsvpSection} ${isSideLocked ? styles.rsvpSectionLocked : ''}`}
       id="rsvp"
       aria-label={isSideLocked ? rsvpLockConfig?.thankYouTitle : t.rsvp.formTitle}
+      style={
+        isSideLocked
+          ? {
+              '--gratitude-paper': `url("${GRATITUDE_PAPER_URI}")`,
+            }
+          : undefined
+      }
     >
       {/* Iridescent dusty-mauve stationery tabletop backdrop */}
       <img
@@ -594,17 +602,13 @@ export default function RSVP() {
               />
             </div>
 
-            <span className={`${styles.gratitudeFlowers} ${styles.gratitudeFlowersTop}`} aria-hidden="true" />
-            <span className={`${styles.gratitudeFlowers} ${styles.gratitudeFlowersBottom}`} aria-hidden="true" />
-
             <div className={styles.lockedThankYouInner}>
               <h3 className={styles.lockedThankYouHeading}>{rsvpLockConfig?.thankYouTitle}</h3>
 
-              <div className={styles.headerRule} aria-hidden="true">
-                <span />
-                <i>♡</i>
-                <span />
-              </div>
+              <svg className={styles.letterFlourish} viewBox="0 0 160 22" aria-hidden="true">
+                <path d="M1 11h47c15 0 14-10 8-7-8 5 7 16 19 7M159 11h-47c-15 0-14-10-8-7 8 5-7 16-19 7" />
+                <path d="M80 4q1 5 5 7-4 2-5 7-1-5-5-7 4-2 5-7Z" />
+              </svg>
 
               <p className={styles.lockedThankYouMessage}>{rsvpLockConfig?.thankYouMessage}</p>
 

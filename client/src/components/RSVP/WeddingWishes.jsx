@@ -79,6 +79,7 @@ function WishCard({
 }) {
   const viewportRef = useRef(null);
   const bodyRef = useRef(null);
+  const expandRowRef = useRef(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
 
   useLayoutEffect(() => {
@@ -88,7 +89,7 @@ function WishCard({
 
     const measure = () => {
       if (expanded) return;
-      const available = viewport.clientHeight + (isOverflowing ? 34 : 0);
+      const available = viewport.clientHeight + (expandRowRef.current?.offsetHeight ?? 0);
       const nextOverflow = body.scrollHeight > available + 2;
       setIsOverflowing(nextOverflow);
     };
@@ -117,12 +118,7 @@ function WishCard({
       <blockquote
         className={styles.wishQuote}
         data-expanded={expanded || undefined}
-        data-overflow={(isOverflowing && !expanded) || undefined}
       >
-        <span className={`${styles.gratitudeFlowers} ${styles.gratitudeFlowersTop}`} aria-hidden="true" />
-        <span className={`${styles.gratitudeFlowers} ${styles.gratitudeFlowersBottom}`} aria-hidden="true" />
-        <span className={styles.wishQuotationMark} aria-hidden="true">“</span>
-
         <div
           key={animateKey}
           ref={viewportRef}
@@ -138,7 +134,7 @@ function WishCard({
         </div>
 
         {showToggle && (
-          <div className={styles.wishExpandRow}>
+          <div ref={expandRowRef} className={styles.wishExpandRow}>
             <button
               type="button"
               className={styles.wishExpandBtn}
@@ -154,8 +150,6 @@ function WishCard({
             </button>
           </div>
         )}
-
-        <span className={styles.wishQuotationMark} aria-hidden="true">”</span>
       </blockquote>
     </div>
   );
@@ -172,15 +166,7 @@ export default function WeddingWishes({ wishes, language }) {
   const count = wishes.length;
   const activeIndex = Math.min(index, count - 1);
   const multiple = count > 1;
-
-  const hasLongWish = useMemo(
-    () =>
-      wishes.some(
-        ({ message }) =>
-          message.length > (language === 'zh' ? 70 : 110) || message.split('\n').length > 3
-      ),
-    [language, wishes]
-  );
+  const useMarquee = isWide && multiple;
 
   // Switch wish on mobile -> always reset expanded card back to normal height
   const step = useCallback(
@@ -190,6 +176,16 @@ export default function WeddingWishes({ wishes, language }) {
     },
     [count]
   );
+
+  // Auto-advance every 7 seconds on single-card view; pause while a long wish is expanded ("Xem thêm")
+  // and reset the 7-second timer whenever the reader manually navigates with < / >.
+  useEffect(() => {
+    if (useMarquee || !multiple || mobileExpanded) return undefined;
+    const timer = window.setTimeout(() => {
+      setIndex((current) => (Math.min(current, count - 1) + 1) % count);
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [useMarquee, multiple, mobileExpanded, activeIndex, count]);
 
   // Collapse any expanded marquee card when user taps/clicks outside the wishes marquee
   useEffect(() => {
@@ -293,18 +289,15 @@ export default function WeddingWishes({ wishes, language }) {
 
   return (
     <section
-      className={`${styles.wishesPanel} ${isWide ? styles.wishesPanelMarquee : ''}`}
+      className={`${styles.wishesPanel} ${useMarquee ? styles.wishesPanelMarquee : ''}`}
       aria-labelledby={headingId}
-      data-tall={hasLongWish || undefined}
     >
-      <div className={styles.wishesDivider} aria-hidden="true">
-        <img src="/mauve-theme/gratitude-bow.webp" alt="" loading="lazy" decoding="async" />
-      </div>
+      <div className={styles.wishesDivider} aria-hidden="true"><span /></div>
       <h3 className={styles.wishesHeading} id={headingId}>
         {labels.title}
       </h3>
 
-      {isWide ? (
+      {useMarquee ? (
         <div ref={marqueeContainerRef} className={styles.wishesMarqueeStage}>
           {renderMarqueeRow(topHalf, 'top', 'left', topDurationSec)}
           {useTwoRows &&
@@ -312,7 +305,17 @@ export default function WeddingWishes({ wishes, language }) {
             renderMarqueeRow(bottomHalf, 'bottom', 'right', bottomDurationSec)}
         </div>
       ) : (
-        <div className={styles.wishesNavigator} data-single={!multiple || undefined}>
+        <div className={styles.wishesNavigator}>
+          <div aria-live="polite" aria-atomic="true" className={styles.wishCurrent}>
+            <WishCard
+              message={wishes[activeIndex].message}
+              labels={labels}
+              expanded={mobileExpanded}
+              onToggleExpand={() => setMobileExpanded((prev) => !prev)}
+              animateKey={activeIndex}
+            />
+          </div>
+
           {multiple && (
             <button
               type="button"
@@ -324,15 +327,11 @@ export default function WeddingWishes({ wishes, language }) {
             </button>
           )}
 
-          <div aria-live="polite" aria-atomic="true" style={{ minWidth: 0 }}>
-            <WishCard
-              message={wishes[activeIndex].message}
-              labels={labels}
-              expanded={mobileExpanded}
-              onToggleExpand={() => setMobileExpanded((prev) => !prev)}
-              animateKey={activeIndex}
-            />
-          </div>
+          {multiple && (
+            <span className={styles.wishPosition} aria-hidden="true">
+              {String(activeIndex + 1).padStart(2, '0')} <i /> {String(count).padStart(2, '0')}
+            </span>
+          )}
 
           {multiple && (
             <button

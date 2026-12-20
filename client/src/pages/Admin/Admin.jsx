@@ -1385,6 +1385,33 @@ export default function Admin() {
     }
   }, [activeTab, isSuperAdmin, fetchAdminAccounts, refreshSiteVisits]);
 
+  // Auto-refresh live counters (invitation views, RSVPs, site visits) when switching back to the Admin tab
+  const lastFocusRefreshRef = useRef(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const refreshOnReturn = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 4000) return;
+      lastFocusRefreshRef.current = now;
+      if (activeTab === 'guests-bride' || activeTab === 'guests-groom') {
+        void Promise.all([syncInvitations(), syncRsvpConfirmations()]).catch(() => {});
+      } else if (activeTab === 'rsvp') {
+        void syncRsvpConfirmations().catch(() => {});
+      } else if (activeTab === 'dashboard') {
+        void syncInvitations().catch(() => {});
+        void syncRsvpConfirmations().catch(() => {});
+        if (isSuperAdmin) void refreshSiteVisits();
+      }
+    };
+    window.addEventListener('focus', refreshOnReturn);
+    document.addEventListener('visibilitychange', refreshOnReturn);
+    return () => {
+      window.removeEventListener('focus', refreshOnReturn);
+      document.removeEventListener('visibilitychange', refreshOnReturn);
+    };
+  }, [activeTab, isSuperAdmin, refreshSiteVisits]);
+
   const handleSync = async () => {
     setSyncing(true);
     try {
@@ -5193,7 +5220,7 @@ export default function Admin() {
                         Lượt truy cập website (Admin cấp cao)
                       </h3>
                       <p className={styles.panelHint} style={{ margin: 0 }}>
-                        Theo dõi lượng người mở link mặc định (/) và link thiệp Chú rể (/chu-re) — không tính lượt mở từ Admin.
+                        Theo dõi riêng lượng người mở link chung mặc định (/) và /chu-re — không tính thiệp cá nhân hóa và không tính lượt mở từ Admin.
                       </p>
                     </div>
                     <button
