@@ -16,7 +16,7 @@ export default function EnvelopeIntro({ isVisible, onOpenComplete }) {
   const cardRef = useRef(null);
   const { playAudio } = useAudio();
   const { t } = useLanguage();
-  const { guestName, inviterName, hasPersonalization } = useInvitationParams();
+  const { displayGuestName: guestName, inviterName, hasPersonalization } = useInvitationParams();
 
   // Desktop 3D Interactive Mouse Tilt
   const [tilt, setTilt] = useState({ x: 0, y: 0 });

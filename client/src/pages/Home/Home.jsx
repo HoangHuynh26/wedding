@@ -963,102 +963,109 @@ export default function WeddingExperience() {
             {/* Coach-mark callouts pointing directly at Call, Directions & Audio buttons */}
             {guideAnchors && (
               <div className="scroll-guide-callouts" aria-hidden="true">
-                {guideAnchors.call && (
-                  <>
+                {guideAnchors.vw >= 768 ? [
+                  [guideAnchors.call, Phone, t.quickActions?.guideCallHint || 'Gọi điện / Zalo'],
+                  [guideAnchors.directions, MapPin, t.quickActions?.guideDirectionsHint || 'Bản đồ chỉ đường'],
+                  [guideAnchors.music, Volume2, t.quickActions?.guideAudioHint || 'Bật / Tắt âm thanh'],
+                ].map(([anchor, Icon, label]) => anchor && (
+                  <React.Fragment key={label}>
                     <span
-                      className="scroll-guide-stem scroll-guide-stem-vertical"
+                      className="scroll-guide-stem scroll-guide-stem-horizontal"
                       style={{
-                        left: `${Math.round(guideAnchors.call.cx)}px`,
-                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.call.top + 10)}px`,
-                        height: '76px',
+                        right: `${Math.round(guideAnchors.vw - anchor.left + 10)}px`,
+                        bottom: `${Math.round(guideAnchors.vh - anchor.cy)}px`,
+                        width: '22px',
                       }}
                     />
                     <div
-                      className="scroll-guide-badge"
+                      className="scroll-guide-badge scroll-guide-badge-side"
                       style={{
-                        left: `${Math.max(10, Math.round(guideAnchors.call.left))}px`,
-                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.call.top + 88)}px`,
+                        right: `${Math.round(guideAnchors.vw - anchor.left + 36)}px`,
+                        bottom: `${Math.round(guideAnchors.vh - anchor.cy)}px`,
                       }}
                     >
-                      <Phone size={13} />
-                      <span>{t.quickActions?.guideCallHint || 'Gọi điện / Zalo'}</span>
+                      <Icon size={13} />
+                      <span>{label}</span>
                     </div>
-                  </>
-                )}
-
-                {guideAnchors.directions && (
+                  </React.Fragment>
+                )) : (
                   <>
-                    <span
-                      className="scroll-guide-stem scroll-guide-stem-vertical"
-                      style={{
-                        left: `${Math.round(guideAnchors.directions.cx)}px`,
-                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.directions.top + 10)}px`,
-                        height: '18px',
-                      }}
-                    />
-                    <div
-                      className="scroll-guide-badge"
-                      style={{
-                        left: `${Math.max(
-                          Math.round((guideAnchors.call?.cx || 54) + 22),
-                          Math.min(
-                            Math.round(guideAnchors.directions.cx - 64),
-                            Math.round((guideAnchors.music?.cx || guideAnchors.vw - 34) - 165)
-                          )
-                        )}px`,
-                        bottom: `${Math.round(guideAnchors.vh - guideAnchors.directions.top + 30)}px`,
-                      }}
-                    >
-                      <MapPin size={13} />
-                      <span>{t.quickActions?.guideDirectionsHint || 'Bản đồ chỉ đường'}</span>
-                    </div>
+                    {guideAnchors.call && (
+                      <>
+                        <span
+                          className="scroll-guide-stem scroll-guide-stem-vertical"
+                          style={{
+                            left: `${Math.round(guideAnchors.call.cx)}px`,
+                            bottom: `${Math.round(guideAnchors.vh - guideAnchors.call.top + 10)}px`,
+                            height: '76px',
+                          }}
+                        />
+                        <div
+                          className="scroll-guide-badge"
+                          style={{
+                            left: `${Math.max(10, Math.round(guideAnchors.call.left))}px`,
+                            bottom: `${Math.round(guideAnchors.vh - guideAnchors.call.top + 88)}px`,
+                          }}
+                        >
+                          <Phone size={13} />
+                          <span>{t.quickActions?.guideCallHint || 'Gọi điện / Zalo'}</span>
+                        </div>
+                      </>
+                    )}
+
+                    {guideAnchors.directions && (
+                      <>
+                        <span
+                          className="scroll-guide-stem scroll-guide-stem-vertical"
+                          style={{
+                            left: `${Math.round(guideAnchors.directions.cx)}px`,
+                            bottom: `${Math.round(guideAnchors.vh - guideAnchors.directions.top + 10)}px`,
+                            height: '18px',
+                          }}
+                        />
+                        <div
+                          className="scroll-guide-badge"
+                          style={{
+                            left: `${Math.max(
+                              Math.round((guideAnchors.call?.cx || 54) + 22),
+                              Math.min(
+                                Math.round(guideAnchors.directions.cx - 64),
+                                Math.round((guideAnchors.music?.cx || guideAnchors.vw - 34) - 165)
+                              )
+                            )}px`,
+                            bottom: `${Math.round(guideAnchors.vh - guideAnchors.directions.top + 30)}px`,
+                          }}
+                        >
+                          <MapPin size={13} />
+                          <span>{t.quickActions?.guideDirectionsHint || 'Bản đồ chỉ đường'}</span>
+                        </div>
+                      </>
+                    )}
+
+                    {guideAnchors.music && (
+                      <>
+                        <span
+                          className="scroll-guide-stem scroll-guide-stem-vertical"
+                          style={{
+                            left: `${Math.round(guideAnchors.music.cx)}px`,
+                            bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.top + 10)}px`,
+                            height: '76px',
+                          }}
+                        />
+                        <div
+                          className="scroll-guide-badge"
+                          style={{
+                            right: '10px',
+                            bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.top + 88)}px`,
+                          }}
+                        >
+                          <Volume2 size={13} />
+                          <span>{t.quickActions?.guideAudioHint || 'Bật / Tắt âm thanh'}</span>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
-
-                {guideAnchors.music &&
-                  (guideAnchors.vw >= 768 ? (
-                    <>
-                      <span
-                        className="scroll-guide-stem scroll-guide-stem-horizontal"
-                        style={{
-                          right: `${Math.round(guideAnchors.vw - guideAnchors.music.left + 10)}px`,
-                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.cy)}px`,
-                          width: '22px',
-                        }}
-                      />
-                      <div
-                        className="scroll-guide-badge scroll-guide-badge-side"
-                        style={{
-                          right: `${Math.round(guideAnchors.vw - guideAnchors.music.left + 36)}px`,
-                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.cy)}px`,
-                        }}
-                      >
-                        <Volume2 size={13} />
-                        <span>{t.quickActions?.guideAudioHint || 'Bật / Tắt âm thanh'}</span>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <span
-                        className="scroll-guide-stem scroll-guide-stem-vertical"
-                        style={{
-                          left: `${Math.round(guideAnchors.music.cx)}px`,
-                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.top + 10)}px`,
-                          height: '76px',
-                        }}
-                      />
-                      <div
-                        className="scroll-guide-badge"
-                        style={{
-                          right: '10px',
-                          bottom: `${Math.round(guideAnchors.vh - guideAnchors.music.top + 88)}px`,
-                        }}
-                      >
-                        <Volume2 size={13} />
-                        <span>{t.quickActions?.guideAudioHint || 'Bật / Tắt âm thanh'}</span>
-                      </div>
-                    </>
-                  ))}
               </div>
             )}
           </div>,
