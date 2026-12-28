@@ -9,7 +9,7 @@ const {
 const confirmationColumns =
   'id, full_name, side, invitation_type, language, attendance, submitted_at, make_status';
 const extendedConfirmationColumns =
-  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
+  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, guest_count_plus, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
 const linkedConfirmationColumns = `${extendedConfirmationColumns}, invitation_id`;
 const publicRsvpScope = `(to_jsonb(wedding_rsvps)->>'invitation_id') IS NULL
   AND COALESCE(to_jsonb(wedding_rsvps)->>'guest_key', '') NOT LIKE 'invitation:%'`;
@@ -114,6 +114,7 @@ function normalizeRsvp(body = {}, invitation = null) {
     language,
     attendance: body.attendance === undefined ? true : Boolean(body.attendance),
     guestCount,
+    guestCountPlus: guestCount >= 4 && body.guestCountPlus !== false,
     message: typeof body.message === 'string' ? body.message.trim().slice(0, 1000) : '',
     personalizedGuest,
     personalizedInviter,
@@ -138,6 +139,7 @@ function toConfirmation(row) {
     language: row.language,
     attendance: row.attendance,
     guestCount,
+    guestCountPlus: row.guest_count_plus ?? (guestCount >= 4),
     message: typeof row.message === 'string' ? row.message : '',
     dateFormatted: formatDateTimeICT(submittedAt),
     submittedAt: submittedAt.toISOString(),
@@ -434,9 +436,9 @@ async function insertRsvpAfterMake(
            id, full_name, side, side_id, invitation_type, language, attendance, guest_count, submitted_at,
            updated_at, request_fingerprint, make_status, message, make_attempts,
            next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
-           guest_key, personalized_guest, personalized_inviter, invitation_id
+           guest_key, personalized_guest, personalized_inviter, invitation_id, guest_count_plus
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
          ON CONFLICT (id) DO NOTHING
          RETURNING ${linkedConfirmationColumns}`,
         [
@@ -461,6 +463,7 @@ async function insertRsvpAfterMake(
           rsvp.personalizedGuest || '',
           rsvp.personalizedInviter || '',
           rsvp.invitationId,
+          rsvp.guestCountPlus,
         ]
       );
       return result.rows[0];
@@ -471,9 +474,9 @@ async function insertRsvpAfterMake(
          id, full_name, side, side_id, invitation_type, language, attendance, guest_count, submitted_at,
          updated_at, request_fingerprint, make_status, message, make_attempts,
          next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
-         guest_key, personalized_guest, personalized_inviter
+         guest_key, personalized_guest, personalized_inviter, guest_count_plus
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '')
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '', $18)
        ON CONFLICT (id) DO NOTHING
        RETURNING ${extendedConfirmationColumns}`,
       [
@@ -494,11 +497,12 @@ async function insertRsvpAfterMake(
         deliveredAt,
         makeResult.attemptedAt,
         makeResult.httpStatus,
+        rsvp.guestCountPlus,
       ]
     );
     return result.rows[0];
   } catch (error) {
-    if (rsvp.invitationId) throw error;
+    if (rsvp.invitationId || error.message?.includes('guest_count_plus')) throw error;
     if (error.code === '42703' || (error.code === '23514' && makeStatus === 'skipped')) {
       const compatStatus = error.code === '23514' ? 'legacy' : makeStatus;
       const result = await db.query(
@@ -540,7 +544,7 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
       : existingRow.make_status;
 
   const linked = Boolean(rsvp.invitationId);
-  const scope = linked ? 'invitation_id = $13 AND invitation_type = $14' : publicRsvpScope;
+  const scope = linked ? 'invitation_id = $14 AND invitation_type = $15' : publicRsvpScope;
   const updated = await db.query(
     `UPDATE wedding_rsvps
      SET full_name = $2,
@@ -549,6 +553,7 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
          language = $5,
          attendance = $6,
          guest_count = $7,
+         guest_count_plus = $13,
          message = $8,
          personalized_guest = CASE WHEN $9 <> '' THEN $9 ELSE personalized_guest END,
          personalized_inviter = $10,
@@ -570,6 +575,7 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
       rsvp.personalizedInviter || '',
       fingerprint,
       nextMakeStatus,
+      rsvp.guestCountPlus,
       ...(linked ? [rsvp.invitationId, rsvp.invitationType] : []),
     ]
   );
@@ -587,6 +593,7 @@ function rsvpFingerprint(rsvp) {
         language: rsvp.language,
         attendance: rsvp.attendance,
         guestCount: rsvp.guestCount || 1,
+        ...(rsvp.guestCount >= 4 && !rsvp.guestCountPlus ? { guestCountPlus: false } : {}),
         message: rsvp.message,
         personalizedGuest: rsvp.personalizedGuest || '',
         ...(rsvp.invitationId ? { invitationId: rsvp.invitationId } : {}),
@@ -997,7 +1004,7 @@ async function listPublicSideWishes(invitationType = 'bride', language = 'vi') {
 async function listRsvps(invitationType) {
   try {
     const { rows } = await query(
-      `SELECT ${confirmationColumns}, side_id, guest_count, updated_at, message,
+      `SELECT ${confirmationColumns}, side_id, guest_count, guest_count_plus, updated_at, message,
         to_jsonb(wedding_rsvps)->>'invitation_id' AS invitation_id FROM wedding_rsvps
         WHERE ($1::text IS NULL OR invitation_type = $1)
         ORDER BY submitted_at DESC, id`,

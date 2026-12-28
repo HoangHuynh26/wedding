@@ -1,3 +1,4 @@
+import { expandGuestTitle } from '../../utils/guestTitle';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { QRCodeCanvas } from 'qrcode.react';
@@ -2317,7 +2318,7 @@ export default function Admin() {
   const brideInitial = extractAsciiInitial(brideBrandSource, 'H');
   const groomInitial = extractAsciiInitial(groomBrandSource, 'H');
   const dynamicCoupleMonogram = `${brideInitial}${groomInitial}`;
-  const [presetIdxBySide, setPresetIdxBySide] = useState({ bride: 0, groom: 0 });
+  const [presetIdxBySide, setPresetIdxBySide] = useState({ bride: 0, groom: 1 });
   const [customInviterBySide, setCustomInviterBySide] = useState({ bride: '', groom: '' });
   const [isCustomBySide, setIsCustomBySide] = useState({ bride: false, groom: false });
   const [guestNameBySide, setGuestNameBySide] = useState({ bride: '', groom: '' });
@@ -2385,7 +2386,7 @@ export default function Admin() {
     () =>
       String(guestName || '')
         .split(/[,，]+/)
-        .map((part) => part.trim())
+        .map(expandGuestTitle)
         .filter(Boolean),
     [guestName]
   );
@@ -2681,7 +2682,7 @@ export default function Admin() {
   const buildQrCardFilename = (sideKey, guestLabel, langCode, monogramLabel = dynamicCoupleMonogram) => {
     const sideSlug = sideKey === 'groom' ? 'ChuRe' : 'CoDau';
     const safeGuest =
-      String(guestLabel || 'Khach')
+      expandGuestTitle(guestLabel || 'Khach')
         .trim()
         .replace(/[\\/:*?"<>|]+/g, '')
         .replace(/\s+/g, '-') || 'Khach';
@@ -7982,9 +7983,7 @@ export default function Admin() {
                               ? 'Nhà Trai (24/01/2027)'
                               : 'Nhà Gái (17/01/2027)',
                             formatRsvpDisplaySide(r),
-                            (Number(r.guestCount) || 1) >= 4
-                              ? `${Number(r.guestCount)}+ người`
-                              : `${Number(r.guestCount) || 1} người`,
+                            formatRsvpCount(r),
                             r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự',
                             r.message,
                             formatAdminDateTime(r),
@@ -8100,6 +8099,7 @@ export default function Admin() {
                               <tr
                                 key={r.id || rowNum}
                                 className={isLargeGroup ? styles.rsvpRowManyGuests : undefined}
+                                data-count={guestCountNum >= 6 ? 6 : guestCountNum}
                               >
                                 <td data-label="#">{rowNum}</td>
                                 <td data-label="Họ và tên" className={styles.rsvpNameCol}>
@@ -8129,9 +8129,7 @@ export default function Admin() {
                                         : styles.monoBadge
                                     }
                                   >
-                                    {isLargeGroup
-                                      ? `${guestCountNum}+ người`
-                                      : `${guestCountNum} người`}
+                                    {formatRsvpCount(r)}
                                   </span>
                                 </td>
                                 <td data-label="Trạng thái" className={styles.rsvpNowrapCol}>
@@ -8772,4 +8770,10 @@ export default function Admin() {
       )}
     </div>
   );
+}
+
+function formatRsvpCount(record) {
+  const n = Number(record.guestCount) || 1;
+  const plus = record.guestCountPlus ?? (n >= 4);
+  return String(n) + (plus ? "+" : "") + " người";
 }

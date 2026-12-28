@@ -4332,3 +4332,19 @@
   border: 1px solid #fcd34d;
   white-space: nowrap;
 }
+
+.rsvpRowManyGuests[data-count="5"] td { background: #eff6ff !important; }
+.rsvpRowManyGuests[data-count="5"]:hover td { background: #dbeafe !important; }
+.rsvpRowManyGuests[data-count="5"] .guestCountPlusBadge {
+  color: #1d4ed8;
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.rsvpRowManyGuests[data-count="6"] td { background: #fef2f2 !important; }
+.rsvpRowManyGuests[data-count="6"]:hover td { background: #fee2e2 !important; }
+.rsvpRowManyGuests[data-count="6"] .guestCountPlusBadge {
+  color: #b91c1c;
+  background: #fee2e2;
+  border-color: #fca5a5;
+}

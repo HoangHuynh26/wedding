@@ -42,7 +42,7 @@ export default function WeddingEnvelope({
 }) {
   const headingId = useId();
   const { t, media } = useLanguage();
-  const { guestName } = useInvitationParams();
+  const { displayGuestName: guestName } = useInvitationParams();
   const pocketImgRef = React.useRef(null);
   const flapImgRef = React.useRef(null);
   const sealImgRef = React.useRef(null);

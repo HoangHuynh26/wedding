@@ -1,3 +1,4 @@
+import { expandGuestTitle } from '../../utils/guestTitle';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, PenLine, RotateCcw } from 'lucide-react';
@@ -319,9 +320,9 @@ export default function RSVP() {
       parsedGuestCount >= 1 &&
       parsedGuestCount <= maxGuestCount;
 
-  const formatGuestCountLabel = (count) => {
+  const formatGuestCountLabel = (count, plus) => {
     const n = Number(count) || 1;
-    if (maxGuestCount >= 4 && n >= maxGuestCount) {
+    if (plus ?? (maxGuestCount >= 4 && n >= maxGuestCount)) {
       if (language === 'en') return `${n}+ guests`;
       if (language === 'zh') return `${n} 位及以上`;
       return `${n} người trở lên`;
@@ -452,6 +453,9 @@ export default function RSVP() {
         side: sideLabel,
         sideId,
         guestCount: showGuestCountField ? parsedGuestCount : 1,
+        guestCountPlus: isEditingWish && Number(confirmedGuest?.guestCount) === parsedGuestCount
+          ? (confirmedGuest.guestCountPlus ?? parsedGuestCount >= 4)
+          : showGuestCountField && parsedGuestCount >= 4 && parsedGuestCount === maxGuestCount,
         invitationType: activeSideKey,
         language,
         message: formData.message.trim(),
@@ -705,7 +709,7 @@ export default function RSVP() {
                               type="text"
                               id="fullName"
                               name="fullName"
-                              value={isPersonalizedCard ? cleanPersonalizedGuest : formData.fullName}
+                              value={isPersonalizedCard ? expandGuestTitle(cleanPersonalizedGuest) : formData.fullName}
                               onChange={handleChange}
                               placeholder={t.rsvp.namePlaceholder}
                               className={`${styles.paperInput} ${
@@ -893,7 +897,7 @@ export default function RSVP() {
                       <h3 className={styles.successGuestName}>
                         <span className={styles.thankYouLine}>{t.rsvp.thankYou}</span>
                         {confirmedGuest?.fullName && (
-                          <span className={styles.guestNameLine}>{confirmedGuest.fullName}</span>
+                          <span className={styles.guestNameLine}>{expandGuestTitle(confirmedGuest.fullName)}</span>
                         )}
                       </h3>
                       <div className={styles.headerRule} aria-hidden="true">
@@ -907,7 +911,7 @@ export default function RSVP() {
 
                       <div className={styles.guestSummary}>
                         <div>
-                          <strong>{t.rsvp.guestLabel}</strong> {confirmedGuest?.fullName}
+                          <strong>{t.rsvp.guestLabel}</strong> {expandGuestTitle(confirmedGuest?.fullName)}
                         </div>
                         <div>
                           <strong>{t.rsvp.sideSummary}</strong>{' '}
@@ -915,7 +919,7 @@ export default function RSVP() {
                         </div>
                         <div>
                           <strong>{t.rsvp.guestCountSummary || 'Số người tham dự:'}</strong>{' '}
-                          {formatGuestCountLabel(confirmedGuest?.guestCount || 1)}
+                          {formatGuestCountLabel(confirmedGuest?.guestCount || 1, confirmedGuest?.guestCountPlus ?? Number(confirmedGuest?.guestCount) >= 4)}
                         </div>
                         {confirmedGuest?.message && (
                           <div className={styles.summaryMessageRow}>

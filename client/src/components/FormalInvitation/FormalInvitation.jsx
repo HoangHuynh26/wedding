@@ -111,7 +111,7 @@ export default function FormalInvitation() {
   const venue = venueConfig || weddingConfig.venue;
   const formalImgSrc = media?.formal_photo?.src || weddingConfig.formalPhoto || '/photos/tuan-0992.webp';
   const formalImgPos = media?.formal_photo?.position || weddingConfig.formalPhotoPosition || '48% 42%';
-  const { guestName, hasPersonalization } = useInvitationParams();
+  const { displayGuestName: guestName, hasPersonalization } = useInvitationParams();
 
   const firstPersonName = isGroomSide ? groom.name : bride.name;
   const secondPersonName = isGroomSide ? bride.name : groom.name;

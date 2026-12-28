@@ -67,11 +67,20 @@ body.scroll-guide-active [data-footer-actions='music'] {
   z-index: 1215 !important;
 }
 
-body.scroll-guide-active [data-footer-actions='contact'] {
-  box-shadow:
-    0 0 0 3px rgba(255, 255, 255, 0.92),
-    0 0 22px rgba(255, 248, 255, 0.58) !important;
-  animation: scrollGuideButtonPulse 2s ease-in-out infinite;
+@media (max-width: 767px) {
+  body.scroll-guide-active [data-footer-actions='contact'] {
+    box-shadow:
+      0 0 0 3px rgba(255, 255, 255, 0.92),
+      0 0 22px rgba(255, 248, 255, 0.58) !important;
+    animation: scrollGuideButtonPulse 2s ease-in-out infinite;
+  }
+}
+
+@media (min-width: 768px) {
+  body.scroll-guide-active #mobile-call-action-btn,
+  body.scroll-guide-active #mobile-directions-action-btn {
+    animation: scrollGuideButtonPulse 2s ease-in-out infinite;
+  }
 }
 
 body.scroll-guide-active #wedding-music-btn {

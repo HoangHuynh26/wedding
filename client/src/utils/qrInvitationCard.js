@@ -1,3 +1,4 @@
+import { expandGuestTitle } from './guestTitle';
 /**
  * Couture Raised-Embossed "HH" Wedding QR Invitation Card Renderer
  * Renders a high-resolution (1680 × 1120 px) luxury warm-cream cotton card matching the physical reference:
@@ -407,7 +408,7 @@ export async function renderWeddingQrCardDataUrl({
   ).toUpperCase()}`;
   const invitePrefix =
     lang === 'en' ? 'CORDIALLY INVITED:' : lang === 'zh' ? '诚挚敬邀：' : 'KÍNH MỜI:';
-  const cleanGuest = String(guestName || '').trim();
+  const cleanGuest = expandGuestTitle(guestName);
   const topQrHeader =
     lang === 'en' ? 'DIGITAL INVITATION' : lang === 'zh' ? '专属电子请柬' : 'THIỆP MỜI ĐIỆN TỬ';
   const scanPrompt =

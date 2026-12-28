@@ -47,7 +47,7 @@ function renderBalancedGuestName(name) {
 
 export default function Countdown() {
   const { t, eventConfig } = useLanguage();
-  const { guestName } = useInvitationParams();
+  const { displayGuestName: guestName } = useInvitationParams();
   const cleanGuestName = (guestName || '').trim();
   const guestTemplate = t.countdown.seeYouSoonGuest || 'Hẹn sớm gặp {guest}!';
   const [guestPrefix, guestSuffix = ''] = guestTemplate.split('{guest}');

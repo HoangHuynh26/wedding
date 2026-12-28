@@ -1,3 +1,4 @@
+import { expandGuestTitle } from '../utils/guestTitle';
 import { createContext, useContext, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import weddingConfig from '../config/weddingConfig';
@@ -84,6 +85,7 @@ export function useInvitationParams() {
       return {
         inviteId,
         guestName: verifiedGuestName || to,
+        displayGuestName: expandGuestTitle(verifiedGuestName || to),
         inviterName: from,
         songId,
         selectedSong,
@@ -95,6 +97,7 @@ export function useInvitationParams() {
       return {
         inviteId: '',
         guestName: '',
+        displayGuestName: '',
         inviterName: '',
         songId: '',
         selectedSong: effectivePlaylist[0] || weddingConfig.playlist?.[0] || weddingConfig.music,
