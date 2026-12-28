@@ -237,7 +237,8 @@ async function handleInvitations(event, subPath) {
 }
 
 async function handleVerifyInvitation(event) {
-  if (event.httpMethod !== 'GET') return failure(405, 'Phương thức không được hỗ trợ.');
+  const opening = event.httpMethod === 'POST';
+  if (!opening && event.httpMethod !== 'GET') return failure(405, 'Phương thức không được hỗ trợ.');
   const q = event.queryStringParameters || {};
   const side = String(q.side || '').trim().toLowerCase() === 'groom' ? 'groom' : 'bride';
   const guestName = String(q.guest || '').trim();
@@ -254,6 +255,18 @@ async function handleVerifyInvitation(event) {
   }
 
   const result = await resolveVerifiedInvitation({ side, guestName, inviter, lang, songId, inviteId });
+  // Only a uniquely verified invitation can receive a view. GET is read-only.
+  if (opening && result.valid && result.id) {
+    try {
+      if (!(await getAdminSession(event.headers))) {
+        const view = await incrementInvitationView({ side, inviteId: result.id });
+        if (!view.counted) console.warn('[cms] Verified invitation view was not recorded');
+      }
+    } catch (error) {
+      // Analytics must never prevent guests from opening their invitation.
+      console.warn('[cms] Invitation view failed', error.code || error.name);
+    }
+  }
   return respond(200, { success: true, ...result });
 }
 
@@ -290,9 +303,6 @@ async function handleGetSiteVisits(event) {
   if (event.httpMethod !== 'GET') return failure(405, 'Phương thức không được hỗ trợ.');
   const session = await getAdminSession(event.headers);
   if (!session) return failure(401, 'Vui lòng đăng nhập Admin.');
-  if (session.role !== 'super_admin') {
-    return failure(403, 'Chỉ Admin cấp cao mới có quyền xem thống kê lượt truy cập.');
-  }
   const visits = await getSiteVisits();
   return respond(200, { success: true, visits });
 }

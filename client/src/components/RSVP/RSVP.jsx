@@ -456,7 +456,7 @@ export default function RSVP() {
         fullName: isPersonalizedCard ? cleanPersonalizedGuest : formData.fullName.trim(),
         side: sideLabel,
         sideId,
-        guestCount: showGuestCountField ? parsedGuestCount : 1,
+        guestCount: !formData.attendance ? 0 : showGuestCountField ? parsedGuestCount : 1,
         guestCountPlus: showGuestCountField && isEditingWish && Number(confirmedGuest?.guestCount) === parsedGuestCount
           ? (confirmedGuest.guestCountPlus ?? parsedGuestCount >= 4)
           : showGuestCountField && parsedGuestCount >= 4 && parsedGuestCount === maxGuestCount,

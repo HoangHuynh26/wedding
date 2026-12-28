@@ -2446,7 +2446,8 @@
   text-overflow: ellipsis;
 }
 
-.statusActivePill {
+.statusActivePill,
+.statusDeclinedPill {
   display: inline-block;
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
@@ -2454,6 +2455,11 @@
   color: #15803d;
   font-size: 0.73rem;
   font-weight: 600;
+}
+
+.statusDeclinedPill {
+  background: #fee2e2;
+  color: #b91c1c;
 }
 
 .tableIconBtn {

@@ -1042,7 +1042,7 @@ function formatInvitationRecord(row) {
     songTitle: row.song_title || details.songTitle || '',
     songArtist: row.song_artist || details.songArtist || '',
     url: row.url || details.url || '',
-    viewCount: Number(row.view_count) || 0,
+    viewCount: row.view_count == null ? null : Number(row.view_count),
     lastViewedAt: row.last_viewed_at ? new Date(row.last_viewed_at).toISOString() : null,
     createdAt: resolvedDate.toISOString(),
     createdDisplay: formatDisplayVN(resolvedDate),
@@ -1664,14 +1664,27 @@ async function resolveVerifiedInvitation({ side = 'bride', guestName = '', invit
     return { valid: false };
   }
 
-  let profilesBySide = {};
-  try {
-    const { rows: pRows } = await query('SELECT side, short_name, i18n FROM wedding_card_profiles');
-    for (const r of pRows) {
-      profilesBySide[r.side] = r;
+  const cards = inviteId !== undefined
+    ? [await getPersonalizedInvitationById({ inviteId, side: cleanSide })].filter(Boolean)
+    : await findLegacyInvitations(cleanSide, cleanGuest);
+  if (!cards.length) return { valid: false };
+
+  // Exact inviter strings have identical canonical tokens for any profile.
+  // Only aliases or translated names require an extra query.
+  const needsProfiles = cards.some((card) =>
+    card.inviter !== cleanInviter ||
+    card.previousPersonalizations?.some((version) => version.inviter !== cleanInviter)
+  );
+  const profilesBySide = {};
+  if (needsProfiles) {
+    try {
+      const { rows: pRows } = await query('SELECT side, short_name, i18n FROM wedding_card_profiles');
+      for (const r of pRows) {
+        profilesBySide[r.side] = r;
+      }
+    } catch {
+      // Preserve the default name aliases when profiles are unavailable.
     }
-  } catch {
-    profilesBySide = {};
   }
 
   const queryInviterToken = canonicalInviterToken(cleanInviter, profilesBySide);
@@ -1692,11 +1705,10 @@ async function resolveVerifiedInvitation({ side = 'bride', guestName = '', invit
     );
   };
 
-  if (inviteId !== undefined) {
-    const card = await getPersonalizedInvitationById({ inviteId, side: cleanSide });
-    return resolvedPersonalization(matches(card) ? [card] : []);
-  }
+  return resolvedPersonalization(cards.filter(matches));
+}
 
+async function findLegacyInvitations(cleanSide, cleanGuest) {
   const aliasMatches = `EXISTS (
     SELECT 1 FROM jsonb_array_elements_text(
       CASE WHEN jsonb_typeof(invitation->'previousGuestNames') = 'array'
@@ -1738,8 +1750,7 @@ async function resolveVerifiedInvitation({ side = 'bride', guestName = '', invit
     }
   }
 
-  const cards = rows.map(invitationVerificationFields).filter(matches);
-  return resolvedPersonalization(cards);
+  return rows.map(invitationVerificationFields);
 }
 
 async function verifyInvitationInDb(params) {
