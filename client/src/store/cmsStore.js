@@ -1644,7 +1644,7 @@ export async function verifyGuestInvitation({
   lang = 'vi',
   songId = '',
   inviteId = '',
-}) {
+}, { recordView = false } = {}) {
   const queryParams = {
     side: side === 'groom' ? 'groom' : 'bride',
     guest: String(guestName || '').trim(),
@@ -1656,7 +1656,10 @@ export async function verifyGuestInvitation({
 
   let res;
   try {
-    res = await api.get('/api/cms/verify-invitation', { params: queryParams });
+    const url = '/api/cms/verify-invitation';
+    res = recordView && !isPreviewIframe && !readAdminSession()
+      ? await api.post(url, {}, { params: queryParams })
+      : await api.get(url, { params: queryParams });
   } catch (error) {
     const status = error?.response?.status;
     if (!error?.response || status === 502 || status === 503 || status === 504) {
@@ -1849,38 +1852,6 @@ export async function clearRsvpConfirmations(invitationType = '', adminPin = '',
     setState({
       rsvps: invitationType ? state.rsvps.filter((row) => row.invitationType !== invitationType) : [],
     });
-  }
-}
-
-export async function trackGuestInvitationView({ side = 'bride', inviteId = '', guestName = '' } = {}) {
-  // Never count views from a browser logged in as Admin or inside Admin preview iframe
-  if (isPreviewIframe || readAdminSession()) {
-    return { counted: false, skippedAdmin: true };
-  }
-  const cleanId = String(inviteId || '').trim();
-  const cleanGuest = String(guestName || '').trim();
-  if (!cleanId && !cleanGuest) return { counted: false };
-
-  const payload = {
-    side: side === 'groom' ? 'groom' : 'bride',
-    inviteId: cleanId,
-    guestName: cleanGuest,
-  };
-
-  try {
-    const { data } = await api.post('/api/cms/track-view', payload);
-    return data || { counted: false };
-  } catch (error) {
-    const status = error?.response?.status;
-    if (!error?.response || status === 502 || status === 503 || status === 504) {
-      try {
-        const { data } = await api.post('/api/cms/track-view', payload);
-        return data || { counted: false };
-      } catch {
-        return { counted: false };
-      }
-    }
-    return { counted: false };
   }
 }
 

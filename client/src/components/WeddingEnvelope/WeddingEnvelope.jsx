@@ -37,7 +37,6 @@ export default function WeddingEnvelope({
   onOpen,
   badgeReady = true,
   invitationReady = true,
-  loadProgress = 100,
   onLayersReadyChange,
 }) {
   const headingId = useId();

@@ -1068,7 +1068,7 @@ export const translations = {
       reopen: 'Reopen Sealed Envelope',
     },
     footer: {
-      credit: 'Powered by {name}',
+      credit: 'Website designed by {name}',
       line1: 'Thank you for your presence and for sharing the joy with us on this special day.',
       line2: 'Your presence is truly the most meaningful gift to us.',
       thankYou: 'Thank you!',
@@ -1421,7 +1421,7 @@ export const translations = {
       reopen: '重新查看请柬封面',
     },
     footer: {
-      credit: '请柬由 {name} 设计',
+      credit: '本网站由 {name} 设计',
       line1: '感谢您的莅临，与我们共同分享这特别之日的喜悦。',
       line2: '您的到来，便是赐予我们最珍贵、最有意义的礼物。',
       thankYou: 'Thank you!',

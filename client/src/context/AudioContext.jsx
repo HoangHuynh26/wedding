@@ -152,7 +152,7 @@ export function AudioProvider({ children }) {
   useEffect(() => {
     const audio = new Audio();
     const media = mediaRef.current;
-    audio.preload = 'auto';
+    audio.preload = 'metadata';
     audio.loop = true;
     audioRef.current = audio;
 

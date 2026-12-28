@@ -98,6 +98,7 @@ function normalizeRsvp(body = {}, invitation = null) {
       ? invitation.inviter.trim().normalize('NFC').slice(0, 120)
       : '';
 
+  const attendance = body.attendance === undefined ? true : Boolean(body.attendance);
   const parsedGuestCount = Number(body.guestCount);
   const guestCount =
     Number.isInteger(parsedGuestCount) && parsedGuestCount >= 1 && parsedGuestCount <= 10
@@ -112,9 +113,9 @@ function normalizeRsvp(body = {}, invitation = null) {
     invitationType,
     invitationId: invitation ? body.inviteId : null,
     language,
-    attendance: body.attendance === undefined ? true : Boolean(body.attendance),
-    guestCount,
-    guestCountPlus: guestCount >= 4 && body.guestCountPlus !== false,
+    attendance,
+    guestCount: attendance ? guestCount : 0,
+    guestCountPlus: attendance && guestCount >= 4 && body.guestCountPlus !== false,
     message: typeof body.message === 'string' ? body.message.trim().slice(0, 1000) : '',
     personalizedGuest,
     personalizedInviter,
@@ -138,8 +139,8 @@ function toConfirmation(row) {
     invitationId: row.invitation_id || null,
     language: row.language,
     attendance: row.attendance,
-    guestCount,
-    guestCountPlus: row.guest_count_plus ?? (guestCount >= 4),
+    guestCount: row.attendance === false ? 0 : guestCount,
+    guestCountPlus: row.attendance !== false && (row.guest_count_plus ?? (guestCount >= 4)),
     message: typeof row.message === 'string' ? row.message : '',
     dateFormatted: formatDateTimeICT(submittedAt),
     submittedAt: submittedAt.toISOString(),

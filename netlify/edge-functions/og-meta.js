@@ -49,6 +49,14 @@ export default async (request, context) => {
       return context.next();
     }
 
+    // Browsers already load CMS settings in React. Don't hold the HTML response
+    // behind a second database call. Keep server-rendered metadata for crawlers.
+    const agent = request.headers.get('user-agent') || '';
+    const isPreviewAgent = /bot|crawler|spider|facebookexternalhit|facebot|preview|whatsapp|zalo[s ]?crawler|slackbot|linkedinbot/i.test(agent);
+    const isNavigation = request.headers.get('sec-fetch-mode') === 'navigate' ||
+      /^(document|iframe)$/.test(request.headers.get('sec-fetch-dest') || '');
+    if (isNavigation && !isPreviewAgent) return context.next();
+
     const response = await context.next();
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('text/html')) {

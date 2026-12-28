@@ -878,7 +878,9 @@ function withInvitationId(baseGuestUrl, id) {
   return url.toString();
 }
 
-function getConfirmedInvitationIds(side, sideInvitations, rsvps) {
+const invitationStatusLabels = { confirmed: 'Đã xác nhận', declined: 'Không tham dự' };
+
+function getInvitationStatuses(side, sideInvitations, rsvps) {
   const latestById = new Map();
   const latestLegacyByName = new Map();
   for (const rsvp of rsvps) {
@@ -905,11 +907,15 @@ function getConfirmedInvitationIds(side, sideInvitations, rsvps) {
     }
   }
 
-  const confirmedIds = new Set();
+  const statuses = new Map();
+  const recordStatus = (id, response) => {
+    if (response?.attendance === true) statuses.set(id, 'confirmed');
+    if (response?.attendance === false) statuses.set(id, 'declined');
+  };
   for (const item of sideInvitations) {
     const directRsvp = latestById.get(item.id);
     if (directRsvp) {
-      if (directRsvp.attendance === true) confirmedIds.add(item.id);
+      recordStatus(item.id, directRsvp);
       continue;
     }
     if (inviteIdPattern.test(item.id)) continue;
@@ -922,9 +928,9 @@ function getConfirmedInvitationIds(side, sideInvitations, rsvps) {
         latestLegacyRsvp = rsvp;
       }
     }
-    if (latestLegacyRsvp?.attendance === true) confirmedIds.add(item.id);
+    recordStatus(item.id, latestLegacyRsvp);
   }
-  return confirmedIds;
+  return statuses;
 }
 
 function isMutualRsvpRecord(item) {
@@ -1361,7 +1367,6 @@ export default function Admin() {
   const [loadingVisits, setLoadingVisits] = useState(false);
 
   const refreshSiteVisits = useCallback(async () => {
-    if (!isSuperAdmin) return;
     setLoadingVisits(true);
     try {
       const visits = await fetchSiteVisits();
@@ -1371,7 +1376,7 @@ export default function Admin() {
     } finally {
       setLoadingVisits(false);
     }
-  }, [isSuperAdmin]);
+  }, []);
 
   useEffect(() => {
     if (activeTab === 'guests-bride' || activeTab === 'guests-groom') {
@@ -1380,7 +1385,7 @@ export default function Admin() {
       void syncRsvpConfirmations().catch(() => {});
     } else if (activeTab === 'dashboard') {
       void syncCmsFromServer().catch(() => {});
-      if (isSuperAdmin) void refreshSiteVisits();
+      void refreshSiteVisits();
     } else if (activeTab === 'super-admin' && isSuperAdmin) {
       void fetchAdminAccounts();
       void refreshSiteVisits();
@@ -1403,7 +1408,7 @@ export default function Admin() {
       } else if (activeTab === 'dashboard') {
         void syncInvitations().catch(() => {});
         void syncRsvpConfirmations().catch(() => {});
-        if (isSuperAdmin) void refreshSiteVisits();
+        void refreshSiteVisits();
       }
     };
     window.addEventListener('focus', refreshOnReturn);
@@ -1412,13 +1417,13 @@ export default function Admin() {
       window.removeEventListener('focus', refreshOnReturn);
       document.removeEventListener('visibilitychange', refreshOnReturn);
     };
-  }, [activeTab, isSuperAdmin, refreshSiteVisits]);
+  }, [activeTab, refreshSiteVisits]);
 
   const handleSync = async () => {
     setSyncing(true);
     try {
       await syncCmsFromServer(true);
-      if (isSuperAdmin) void refreshSiteVisits();
+      void refreshSiteVisits();
       showToast(isDirty ? 'Đã tải dữ liệu mới nhất. Bản nháp vẫn còn.' : '✓ Đã đồng bộ dữ liệu mới nhất!');
     } catch {
       showToast('Chưa đồng bộ được toàn bộ dữ liệu. Vui lòng thử lại.');
@@ -2876,8 +2881,8 @@ export default function Admin() {
     [invitations, guestCardSide]
   );
 
-  const confirmedInvitationIds = useMemo(
-    () => getConfirmedInvitationIds(guestCardSide, sideInvitations, rsvps),
+  const invitationStatuses = useMemo(
+    () => getInvitationStatuses(guestCardSide, sideInvitations, rsvps),
     [guestCardSide, sideInvitations, rsvps]
   );
 
@@ -2894,7 +2899,7 @@ export default function Admin() {
   const filteredInvitations = useMemo(() => {
     const q = invSearch.trim().toLowerCase();
     return sideInvitations.filter((item) => {
-      const status = confirmedInvitationIds.has(item.id) ? 'confirmed' : 'unconfirmed';
+      const status = invitationStatuses.get(item.id) || 'unconfirmed';
       if (invStatusFilter !== 'all' && status !== invStatusFilter) return false;
       const canonicalVi = localizeInviterName(item.inviter || '', 'vi', settings);
       const displayInviter = localizeInviterName(item.inviter || '', item.lang || 'vi', settings);
@@ -2907,7 +2912,7 @@ export default function Admin() {
       }
       return true;
     });
-  }, [sideInvitations, confirmedInvitationIds, invStatusFilter, invInviterFilter, invSearch, settings]);
+  }, [sideInvitations, invitationStatuses, invStatusFilter, invInviterFilter, invSearch, settings]);
 
   const totalInvPages = Math.max(1, Math.ceil(filteredInvitations.length / invPageSize));
   const safeInvPage = Math.min(invPage, totalInvPages);
@@ -3064,6 +3069,10 @@ export default function Admin() {
     });
   }, [rsvps, rsvpFilter, rsvpSearch, rsvpOptionSources, formatRsvpDisplaySide]);
 
+  const declinedRsvpCount = useMemo(
+    () => filteredRsvps.filter((r) => r.attendance === false).length,
+    [filteredRsvps]
+  );
   const totalRsvpPages = Math.max(1, Math.ceil(filteredRsvps.length / rsvpPageSize));
   const safeRsvpPage = Math.min(rsvpPage, totalRsvpPages);
   const pagedRsvps = useMemo(() => {
@@ -5235,82 +5244,79 @@ export default function Admin() {
                 </div>
               </div>
 
-              {/* Super Admin Only: Website Visit Analytics (/ default vs /chu-re) */}
-              {isSuperAdmin && (
-                <div className={styles.panelCard} style={{ padding: '14px 16px' }}>
-                  <div className={styles.panelHeaderFlex} style={{ marginBottom: 12 }}>
-                    <div>
-                      <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
-                        Lượt truy cập website (Admin cấp cao)
-                      </h3>
-                      <p className={styles.panelHint} style={{ margin: 0 }}>
-                        Theo dõi riêng lượng người mở link chung mặc định (/) và /chu-re — không tính thiệp cá nhân hóa và không tính lượt mở từ Admin.
-                      </p>
+              <div className={styles.panelCard} style={{ padding: '14px 16px' }}>
+                <div className={styles.panelHeaderFlex} style={{ marginBottom: 12 }}>
+                  <div>
+                    <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                      Lượt truy cập website
+                    </h3>
+                    <p className={styles.panelHint} style={{ margin: 0 }}>
+                      Theo dõi riêng lượng người mở link chung mặc định (/) và /chu-re — không tính thiệp cá nhân hóa và không tính lượt mở từ Admin.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.btnSmallOutline}
+                    disabled={loadingVisits}
+                    onClick={() => void refreshSiteVisits()}
+                  >
+                    <RefreshCw size={13} />
+                    <span>{loadingVisits ? 'Đang tải…' : 'Làm mới'}</span>
+                  </button>
+                </div>
+
+                <div className={styles.kpiGrid} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
+                  <div className={`${styles.kpiCard} ${styles.kpiWaveBlue}`}>
+                    <div className={styles.kpiIconBox}>
+                      <Eye size={19} />
                     </div>
-                    <button
-                      type="button"
-                      className={styles.btnSmallOutline}
-                      disabled={loadingVisits}
-                      onClick={() => void refreshSiteVisits()}
-                    >
-                      <RefreshCw size={13} />
-                      <span>{loadingVisits ? 'Đang tải…' : 'Làm mới'}</span>
-                    </button>
+                    <div className={styles.kpiMeta}>
+                      <span className={styles.kpiLabel}>Tổng lượt truy cập</span>
+                      <strong className={styles.kpiValue}>
+                        {Number(siteVisits?.total) || 0}{' '}
+                        <span className={styles.kpiUnit}>lượt</span>
+                      </strong>
+                      <span className={styles.kpiSub}>Gộp cả 2 đường dẫn web</span>
+                    </div>
                   </div>
 
-                  <div className={styles.kpiGrid} style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
-                    <div className={`${styles.kpiCard} ${styles.kpiWaveBlue}`}>
-                      <div className={styles.kpiIconBox}>
-                        <Eye size={19} />
-                      </div>
-                      <div className={styles.kpiMeta}>
-                        <span className={styles.kpiLabel}>Tổng lượt truy cập</span>
-                        <strong className={styles.kpiValue}>
-                          {Number(siteVisits?.total) || 0}{' '}
-                          <span className={styles.kpiUnit}>lượt</span>
-                        </strong>
-                        <span className={styles.kpiSub}>Gộp cả 2 đường dẫn web</span>
-                      </div>
+                  <div className={`${styles.kpiCard} ${styles.kpiWaveMint}`}>
+                    <div className={styles.kpiIconBox}>
+                      <Globe size={19} />
                     </div>
-
-                    <div className={`${styles.kpiCard} ${styles.kpiWaveMint}`}>
-                      <div className={styles.kpiIconBox}>
-                        <Globe size={19} />
-                      </div>
-                      <div className={styles.kpiMeta}>
-                        <span className={styles.kpiLabel}>Link mặc định (/) — Cô dâu</span>
-                        <strong className={styles.kpiValue}>
-                          {Number(siteVisits?.bride?.viewCount) || 0}{' '}
-                          <span className={styles.kpiUnit}>lượt</span>
-                        </strong>
-                        <span className={styles.kpiSub}>
-                          {siteVisits?.bride?.lastViewedAt
-                            ? `Gần nhất: ${formatAdminDateTime(siteVisits.bride.lastViewedAt)}`
-                            : 'Chưa có lượt truy cập'}
-                        </span>
-                      </div>
+                    <div className={styles.kpiMeta}>
+                      <span className={styles.kpiLabel}>Link mặc định (/) — Cô dâu</span>
+                      <strong className={styles.kpiValue}>
+                        {Number(siteVisits?.bride?.viewCount) || 0}{' '}
+                        <span className={styles.kpiUnit}>lượt</span>
+                      </strong>
+                      <span className={styles.kpiSub}>
+                        {siteVisits?.bride?.lastViewedAt
+                          ? `Gần nhất: ${formatAdminDateTime(siteVisits.bride.lastViewedAt)}`
+                          : 'Chưa có lượt truy cập'}
+                      </span>
                     </div>
+                  </div>
 
-                    <div className={`${styles.kpiCard} ${styles.kpiWaveCyan}`}>
-                      <div className={styles.kpiIconBox}>
-                        <Globe size={19} />
-                      </div>
-                      <div className={styles.kpiMeta}>
-                        <span className={styles.kpiLabel}>Link /chu-re — Chú rể</span>
-                        <strong className={styles.kpiValue}>
-                          {Number(siteVisits?.groom?.viewCount) || 0}{' '}
-                          <span className={styles.kpiUnit}>lượt</span>
-                        </strong>
-                        <span className={styles.kpiSub}>
-                          {siteVisits?.groom?.lastViewedAt
-                            ? `Gần nhất: ${formatAdminDateTime(siteVisits.groom.lastViewedAt)}`
-                            : 'Chưa có lượt truy cập'}
-                        </span>
-                      </div>
+                  <div className={`${styles.kpiCard} ${styles.kpiWaveCyan}`}>
+                    <div className={styles.kpiIconBox}>
+                      <Globe size={19} />
+                    </div>
+                    <div className={styles.kpiMeta}>
+                      <span className={styles.kpiLabel}>Link /chu-re — Chú rể</span>
+                      <strong className={styles.kpiValue}>
+                        {Number(siteVisits?.groom?.viewCount) || 0}{' '}
+                        <span className={styles.kpiUnit}>lượt</span>
+                      </strong>
+                      <span className={styles.kpiSub}>
+                        {siteVisits?.groom?.lastViewedAt
+                          ? `Gần nhất: ${formatAdminDateTime(siteVisits.groom.lastViewedAt)}`
+                          : 'Chưa có lượt truy cập'}
+                      </span>
                     </div>
                   </div>
                 </div>
-              )}
+              </div>
 
               {/* Dashboard 2-Column Split: Shared Content & Footer | Scroll-Synced Preview */}
               <div className={styles.twoColWorkspace}>
@@ -7521,8 +7527,8 @@ export default function Admin() {
                           filteredInvitations.map((x, idx) => [
                             idx + 1,
                             x.guestName,
-                            confirmedInvitationIds.has(x.id) ? 'Đã xác nhận' : '',
-                            Number(x.viewCount) || 0,
+                            invitationStatusLabels[invitationStatuses.get(x.id)] || '',
+                            x.viewCount ?? '—',
                             localizeInviterName(x.inviter, x.lang || 'vi', settings),
                             x.langLabel || x.lang,
                             `${x.songTitle || ''} - ${x.songArtist || ''}`,
@@ -7634,6 +7640,7 @@ export default function Admin() {
                   >
                     <option value="all">Trạng thái: Tất cả</option>
                     <option value="confirmed">Đã xác nhận</option>
+                    <option value="declined">Không tham dự</option>
                     <option value="unconfirmed">Chưa xác nhận</option>
                   </select>
 
@@ -7691,7 +7698,7 @@ export default function Admin() {
                         <tbody>
                           {pagedInvitations.map((item, idx) => {
                             const rowNum = (safeInvPage - 1) * invPageSize + idx + 1;
-                            const isConfirmed = confirmedInvitationIds.has(item.id);
+                            const status = invitationStatuses.get(item.id);
                             const isSelected = selectedInvIds.has(item.id);
                             return (
                               <tr
@@ -7727,20 +7734,28 @@ export default function Admin() {
                                   )}
                                 </td>
                                 <td data-label="Trạng thái" className={styles.invStatusCell}>
-                                  {isConfirmed && <span className={styles.statusActivePill}>Đã xác nhận</span>}
+                                  {status && (
+                                    <span className={status === 'declined' ? styles.statusDeclinedPill : styles.statusActivePill}>
+                                      {invitationStatusLabels[status]}
+                                    </span>
+                                  )}
                                 </td>
                                 <td data-label="Lượt xem">
                                   <span
                                     className={styles.monoBadge}
                                     title={
-                                      item.lastViewedAt
-                                        ? `Xem gần nhất: ${formatAdminDateTime(item.lastViewedAt)}`
-                                        : 'Chưa có lượt xem từ khách mời'
+                                      item.viewCount == null
+                                        ? 'Chưa có dữ liệu lượt xem. Kiểm tra cấu hình theo dõi trên Neon.'
+                                        : item.lastViewedAt
+                                          ? `Xem gần nhất: ${formatAdminDateTime(item.lastViewedAt)}`
+                                          : status
+                                            ? 'Đã có phản hồi nhưng chưa ghi nhận lượt mở thiệp riêng.'
+                                            : 'Chưa ghi nhận lượt mở thiệp riêng.'
                                     }
                                     style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                   >
                                     <Eye size={12} />
-                                    <span>{Number(item.viewCount) || 0}</span>
+                                    <span>{item.viewCount ?? '—'}</span>
                                   </span>
                                 </td>
                                 <td data-label="Người mời">
@@ -7897,8 +7912,9 @@ export default function Admin() {
                     <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
                       Danh sách khách xác nhận tham dự ({filteredRsvps.length})
                     </h3>
-                    <p className={styles.panelHint}>
-                      Phân loại riêng {rsvpGroupMeta.brideLabel}, {rsvpGroupMeta.groomLabel} và {rsvpGroupMeta.mutualLabel}.
+                    <p className={styles.panelHint} style={{ color: '#000' }}>
+                      Số khách không tham dự:{' '}
+                      <strong style={{ color: '#dc2626' }}>{declinedRsvpCount}</strong>
                     </p>
                   </div>
 
@@ -8007,7 +8023,7 @@ export default function Admin() {
                               : 'Nhà Gái (17/01/2027)',
                             formatRsvpDisplaySide(r),
                             formatRsvpCount(r),
-                            r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự',
+                            r.attendance === false ? 'Không tham dự' : 'Xác nhận tham dự',
                             r.message,
                             formatAdminDateTime(r),
                           ]),
@@ -8145,19 +8161,15 @@ export default function Admin() {
                                   {formatRsvpDisplaySide(r)}
                                 </td>
                                 <td data-label="Số người" className={styles.rsvpNowrapCol}>
-                                  <span
-                                    className={
-                                      isLargeGroup
-                                        ? styles.guestCountPlusBadge
-                                        : styles.monoBadge
-                                    }
-                                  >
-                                    {formatRsvpCount(r)}
-                                  </span>
+                                  {r.attendance === false ? '—' : (
+                                    <span className={isLargeGroup ? styles.guestCountPlusBadge : styles.monoBadge}>
+                                      {formatRsvpCount(r)}
+                                    </span>
+                                  )}
                                 </td>
                                 <td data-label="Trạng thái" className={styles.rsvpNowrapCol}>
-                                  <span className={r.attendance === false ? styles.monoBadge : styles.statusActivePill}>
-                                    ● {r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự'}
+                                  <span className={r.attendance === false ? styles.statusDeclinedPill : styles.statusActivePill}>
+                                    {r.attendance === false ? 'Không tham dự' : 'Xác nhận tham dự'}
                                   </span>
                                 </td>
                                 <td data-label="Lời chúc" className={styles.rsvpMessageCol}>
@@ -8796,7 +8808,7 @@ export default function Admin() {
 }
 
 function formatRsvpCount(record) {
-  if (record.attendance === false) return '0 người';
+  if (record.attendance === false) return '—';
   const n = Number(record.guestCount) || 1;
   const plus = record.guestCountPlus ?? (n >= 4);
   return String(n) + (plus ? "+" : "") + " người";

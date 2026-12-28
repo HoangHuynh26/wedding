@@ -1,0 +1,3 @@
+ALTER TABLE wedding_cms_invitations
+    ADD COLUMN IF NOT EXISTS view_count INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS last_viewed_at TIMESTAMPTZ;
