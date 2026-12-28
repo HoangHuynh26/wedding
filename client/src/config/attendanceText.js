@@ -1,0 +1,32 @@
+export const attendanceText = {
+  vi: {
+    rsvpQuestion: 'Bạn có thể đến dự đám cưới không?',
+    rsvpYes: 'Có, tôi sẽ tham dự',
+    rsvpNo: 'Rất tiếc, tôi không thể đến',
+    send: 'Gửi phản hồi',
+    saved: 'Đã ghi nhận phản hồi',
+    regret: 'Rất tiếc vì không thể gặp bạn trong ngày vui. Hẹn gặp bạn vào một dịp gần nhất!',
+    edit: 'Chỉnh sửa phản hồi',
+    save: 'Lưu thay đổi',
+  },
+  en: {
+    rsvpQuestion: 'Will you be able to join us?',
+    rsvpYes: 'Yes, I’ll be there',
+    rsvpNo: 'Sorry, I can’t attend',
+    send: 'Send response',
+    saved: 'Response received',
+    regret: 'We’ll miss you on our wedding day. We hope to see you soon!',
+    edit: 'Edit response',
+    save: 'Save changes',
+  },
+  zh: {
+    rsvpQuestion: '您能来参加我们的婚礼吗？',
+    rsvpYes: '我会出席',
+    rsvpNo: '很遗憾，我无法出席',
+    send: '提交回复',
+    saved: '已收到您的回复',
+    regret: '很遗憾婚礼当天不能与您相聚，期待下次见面！',
+    edit: '修改回复',
+    save: '保存修改',
+  },
+};

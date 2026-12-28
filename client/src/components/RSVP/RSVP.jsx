@@ -68,6 +68,7 @@ export default function RSVP() {
     isGroomSide,
     rsvpSideOptions,
     rsvpLockConfig,
+    rsvpAttendance,
     rsvpGuestCountConfig,
     media,
   } = useLanguage();
@@ -154,6 +155,7 @@ export default function RSVP() {
   const [formData, setFormData] = useState({
     fullName: cleanPersonalizedGuest || '',
     sideId: defaultSideId,
+    attendance: true,
     guestCount: '',
     message: '',
   });
@@ -305,7 +307,7 @@ export default function RSVP() {
     ? t.rsvp.wishColumnHeading || t.rsvp.messageLabel
     : t.rsvp.messageLabel || t.rsvp.wishColumnHeading;
 
-  const showGuestCountField = rsvpGuestCountConfig?.enabled !== false;
+  const showGuestCountField = formData.attendance && rsvpGuestCountConfig?.enabled !== false;
   const maxGuestCount = Math.min(10, Math.max(1, Number(rsvpGuestCountConfig?.max) || 4));
   const guestCountOptions = useMemo(
     () => Array.from({ length: maxGuestCount }, (_, idx) => idx + 1),
@@ -375,7 +377,8 @@ export default function RSVP() {
     setFormData({
       fullName: isPersonalizedCard ? cleanPersonalizedGuest : (confirmedGuest.fullName || ''),
       sideId: resolveOptionIdFromSaved(confirmedGuest),
-      guestCount: confirmedGuest.guestCount ? String(confirmedGuest.guestCount) : '',
+      attendance: confirmedGuest.attendance !== false,
+      guestCount: confirmedGuest.attendance !== false && confirmedGuest.guestCount ? String(confirmedGuest.guestCount) : '',
       message: confirmedGuest.message || '',
     });
     setErrors({});
@@ -416,6 +419,7 @@ export default function RSVP() {
       setFormData({
         fullName: isPersonalizedCard ? cleanPersonalizedGuest : '',
         sideId: defaultSideId,
+        attendance: true,
         guestCount: '',
         message: '',
       });
@@ -453,13 +457,13 @@ export default function RSVP() {
         side: sideLabel,
         sideId,
         guestCount: showGuestCountField ? parsedGuestCount : 1,
-        guestCountPlus: isEditingWish && Number(confirmedGuest?.guestCount) === parsedGuestCount
+        guestCountPlus: showGuestCountField && isEditingWish && Number(confirmedGuest?.guestCount) === parsedGuestCount
           ? (confirmedGuest.guestCountPlus ?? parsedGuestCount >= 4)
           : showGuestCountField && parsedGuestCount >= 4 && parsedGuestCount === maxGuestCount,
         invitationType: activeSideKey,
         language,
         message: formData.message.trim(),
-        attendance: true,
+        attendance: formData.attendance,
         ...(linkedInviteId ? { inviteId: linkedInviteId } : {}),
       };
 
@@ -555,8 +559,8 @@ export default function RSVP() {
   const firstCoupleShort = isGroomSide ? groom.shortName : bride.shortName;
   const secondCoupleShort = isGroomSide ? bride.shortName : groom.shortName;
   const submitButtonText = isEditingWish
-    ? t.rsvp.updateWishBtn || t.rsvp.submitBtn
-    : t.rsvp.submitBtn;
+    ? rsvpAttendance.save
+    : formData.attendance ? t.rsvp.submitBtn : rsvpAttendance.send;
   const submittingButtonText = isEditingWish
     ? t.rsvp.updatingWish || t.rsvp.confirming
     : t.rsvp.confirming;
@@ -694,6 +698,24 @@ export default function RSVP() {
                       </header>
 
                       {serverError && <div className={styles.serverErrorBox}>{serverError}</div>}
+
+                      <fieldset className={styles.attendance} disabled={isSubmitting}>
+                        <legend>{rsvpAttendance.rsvpQuestion}</legend>
+                        <div className={styles.attendanceChoices}>
+                          {[true, false].map((attending) => (
+                            <label key={String(attending)} className={styles.attendanceChoice}>
+                              <input
+                                type="radio"
+                                name="attendance"
+                                value={String(attending)}
+                                checked={formData.attendance === attending}
+                                onChange={() => setFormData((prev) => ({ ...prev, attendance: attending }))}
+                              />
+                              <span>{attending ? rsvpAttendance.rsvpYes : rsvpAttendance.rsvpNo}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
 
                       {/* Two-column horizontal split on Desktop; vertical stacked flow on Mobile/Tablet */}
                       <div className={styles.formColumns}>
@@ -893,7 +915,7 @@ export default function RSVP() {
                       exit={{ opacity: 0 }}
                       transition={{ duration: 0.55 }}
                     >
-                      <span className={styles.successHeading}>{t.rsvp.successHeading}</span>
+                      <span className={styles.successHeading}>{confirmedGuest?.attendance === false ? rsvpAttendance.saved : t.rsvp.successHeading}</span>
                       <h3 className={styles.successGuestName}>
                         <span className={styles.thankYouLine}>{t.rsvp.thankYou}</span>
                         {confirmedGuest?.fullName && (
@@ -905,7 +927,7 @@ export default function RSVP() {
                         <i>♡</i>
                         <span />
                       </div>
-                      <p className={styles.successMessage}>{t.rsvp.successMsg}</p>
+                      <p className={styles.successMessage}>{confirmedGuest?.attendance === false ? rsvpAttendance.regret : t.rsvp.successMsg}</p>
 
                       {serverError && <div className={styles.serverErrorBox}>{serverError}</div>}
 
@@ -918,8 +940,12 @@ export default function RSVP() {
                           {confirmedGuest?.side || selectedOption.label}
                         </div>
                         <div>
-                          <strong>{t.rsvp.guestCountSummary || 'Số người tham dự:'}</strong>{' '}
-                          {formatGuestCountLabel(confirmedGuest?.guestCount || 1, confirmedGuest?.guestCountPlus ?? Number(confirmedGuest?.guestCount) >= 4)}
+                          {confirmedGuest?.attendance === false ? rsvpAttendance.rsvpNo : (
+                            <>
+                              <strong>{t.rsvp.guestCountSummary || 'Số người tham dự:'}</strong>{' '}
+                              {formatGuestCountLabel(confirmedGuest?.guestCount || 1, confirmedGuest?.guestCountPlus ?? Number(confirmedGuest?.guestCount) >= 4)}
+                            </>
+                          )}
                         </div>
                         {confirmedGuest?.message && (
                           <div className={styles.summaryMessageRow}>
@@ -947,7 +973,7 @@ export default function RSVP() {
                               disabled={isUndoing}
                             >
                               <PenLine size={14} />
-                              <span>{t.rsvp.editWishBtn}</span>
+                              <span>{rsvpAttendance.edit}</span>
                             </button>
                             <button
                               type="button"
