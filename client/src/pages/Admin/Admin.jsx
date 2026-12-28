@@ -1,3 +1,4 @@
+import { attendanceText } from '../../config/attendanceText';
 import { expandGuestTitle } from '../../utils/guestTitle';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -4586,6 +4587,28 @@ export default function Admin() {
                 </div>
               </div>
 
+              <div className={styles.rsvpOptionsBlock} style={{ marginTop: 14 }}>
+                <h4 className={styles.rsvpOptionsTitle}>Lựa chọn tham dự ({sidePreviewLang.toUpperCase()})</h4>
+                <p className={styles.rsvpOptionsHint}>Để trống để dùng nội dung mặc định.</p>
+                {[
+                  ['rsvpQuestion', 'Câu hỏi'],
+                  ['rsvpYes', 'Nút tham dự'],
+                  ['rsvpNo', 'Nút không tham dự'],
+                ].map(([field, label]) => (
+                  <div className={styles.fieldGroup} key={field}>
+                    <label htmlFor={sideKey + field}>{label}</label>
+                    <input
+                      id={sideKey + field}
+                      className={styles.textInput}
+                      maxLength={field === 'rsvpQuestion' ? 140 : 80}
+                      placeholder={(attendanceText[sidePreviewLang] || attendanceText.vi)[field]}
+                      value={(sidePreviewLang === 'vi' ? sideBase : sideBase.i18n?.[sidePreviewLang])?.[field] || ''}
+                      onChange={(e) => updateSideField(sideKey, field, e.target.value)}
+                    />
+                  </div>
+                ))}
+              </div>
+
               {/* Per-Side Customizable "Số người tham dự" Settings */}
               <div className={styles.rsvpOptionsBlock} style={{ marginTop: 14 }}>
                 <div className={styles.rsvpOptionsHeader}>
@@ -8093,7 +8116,7 @@ export default function Admin() {
                         <tbody>
                           {pagedRsvps.map((r, idx) => {
                             const rowNum = (safeRsvpPage - 1) * rsvpPageSize + idx + 1;
-                            const guestCountNum = Number(r.guestCount) || 1;
+                            const guestCountNum = r.attendance === false ? 0 : Number(r.guestCount) || 1;
                             const isLargeGroup = guestCountNum >= 4;
                             return (
                               <tr
@@ -8133,7 +8156,7 @@ export default function Admin() {
                                   </span>
                                 </td>
                                 <td data-label="Trạng thái" className={styles.rsvpNowrapCol}>
-                                  <span className={styles.statusActivePill}>
+                                  <span className={r.attendance === false ? styles.monoBadge : styles.statusActivePill}>
                                     ● {r.attendance === false ? 'Không tham dự' : 'Đã xác nhận tham dự'}
                                   </span>
                                 </td>
@@ -8773,6 +8796,7 @@ export default function Admin() {
 }
 
 function formatRsvpCount(record) {
+  if (record.attendance === false) return '0 người';
   const n = Number(record.guestCount) || 1;
   const plus = record.guestCountPlus ?? (n >= 4);
   return String(n) + (plus ? "+" : "") + " người";

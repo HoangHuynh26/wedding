@@ -1,3 +1,4 @@
+import { attendanceText } from '../config/attendanceText';
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { chineseNames } from '../config/chineseInvitation';
@@ -1736,6 +1737,18 @@ export function LanguageProvider({ children }) {
     return () => window.clearInterval(timer);
   }, []);
 
+  const rsvpAttendance = React.useMemo(() => {
+    const side = cms?.[isGroomSide ? 'groom' : 'bride'];
+    const localized = language === 'vi' ? side : side?.i18n?.[language];
+    const defaults = attendanceText[language] || attendanceText.vi;
+    return {
+      ...defaults,
+      rsvpQuestion: localized?.rsvpQuestion?.trim() || defaults.rsvpQuestion,
+      rsvpYes: localized?.rsvpYes?.trim() || defaults.rsvpYes,
+      rsvpNo: localized?.rsvpNo?.trim() || defaults.rsvpNo,
+    };
+  }, [cms, isGroomSide, language]);
+
   const rsvpGuestCountConfig = React.useMemo(() => {
     const activeSideKey = isGroomSide ? 'groom' : 'bride';
     const sideCfg = cms?.[activeSideKey] || {};
@@ -1899,6 +1912,7 @@ export function LanguageProvider({ children }) {
         storyMilestones,
         rsvpSideOptions,
         rsvpLockConfig,
+        rsvpAttendance,
         rsvpGuestCountConfig,
         sectionVisibility,
         effectivePlaylist,
