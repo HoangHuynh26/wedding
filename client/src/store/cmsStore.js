@@ -390,6 +390,29 @@ export function buildDefaultRsvpSideOptions(side = 'bride') {
   return side === 'groom' ? [groomOpt, brideOpt, mutualOpt] : [brideOpt, groomOpt, mutualOpt];
 }
 
+export function buildDefaultRsvpMealOptions() {
+  return [
+    {
+      id: 'savory',
+      enabled: true,
+      label: {
+        vi: 'Món mặn',
+        en: 'Savory Menu',
+        zh: '荤食',
+      },
+    },
+    {
+      id: 'vegetarian',
+      enabled: true,
+      label: {
+        vi: 'Món chay',
+        en: 'Vegetarian',
+        zh: '素食',
+      },
+    },
+  ];
+}
+
 export function buildDefaultAuxiliaryContent() {
   return {
     vi: {
@@ -818,6 +841,7 @@ export function buildDefaultCmsSettings() {
         'Từ tận đáy lòng, Thu Hiền & Đình Huy xin gửi lời cảm ơn chân thành nhất đến Quý khách vì những tình cảm yêu thương và lời chúc phúc tốt đẹp dành cho hai đứa mình.',
       sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
       rsvpSideOptions: buildDefaultRsvpSideOptions('bride'),
+      rsvpMealOptions: buildDefaultRsvpMealOptions(),
       scheduleItems: [
         {
           time: '10:30 AM',
@@ -951,6 +975,7 @@ export function buildDefaultCmsSettings() {
         'Từ tận đáy lòng, Đình Huy & Thu Hiền xin gửi lời cảm ơn chân thành nhất đến Quý khách vì những tình cảm yêu thương và lời chúc phúc tốt đẹp dành cho hai đứa mình.',
       sectionVisibility: { ...DEFAULT_SECTION_VISIBILITY },
       rsvpSideOptions: buildDefaultRsvpSideOptions('groom'),
+      rsvpMealOptions: buildDefaultRsvpMealOptions(),
       scheduleItems: [
         {
           time: '17:30 PM',
@@ -1134,6 +1159,7 @@ function mergeSideBranch(defSide, savedSide) {
     ? s.scheduleItems.filter((row) => row && typeof row === 'object' && !Array.isArray(row))
     : defSide.scheduleItems;
   const rsvpSideOptions = normalizeRsvpSideOptions(s.rsvpSideOptions, defSide.rsvpSideOptions);
+  const rsvpMealOptions = normalizeRsvpSideOptions(s.rsvpMealOptions, defSide.rsvpMealOptions);
   const mergeLoc = (defLoc, savedLoc) => ({
     ...defLoc,
     ...(savedLoc || {}),
@@ -1149,6 +1175,7 @@ function mergeSideBranch(defSide, savedSide) {
     ...s,
     scheduleItems,
     rsvpSideOptions,
+    rsvpMealOptions,
     sectionVisibility: resolveSectionVisibility({
       ...(defSide.sectionVisibility || {}),
       ...(s.sectionVisibility || {}),

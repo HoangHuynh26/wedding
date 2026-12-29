@@ -5,6 +5,7 @@ import { chineseNames } from '../config/chineseInvitation';
 import weddingConfig from '../config/weddingConfig';
 import {
   DEFAULT_MEDIA_SLOTS,
+  buildDefaultRsvpMealOptions,
   buildDefaultRsvpSideOptions,
   evaluateSideRsvpLock,
   resolveEffectivePlaylist,
@@ -635,6 +636,10 @@ export const translations = {
       guestCountUnitSingular: 'người',
       guestCountSummary: 'Số người tham dự:',
       validationGuestCountRequired: 'Vui lòng chọn số người tham dự',
+      mealLabel: 'Phần đồ ăn *',
+      mealPlaceholder: '-- Chọn phần đồ ăn --',
+      mealSummary: 'Phần đồ ăn:',
+      validationMealRequired: 'Vui lòng chọn phần đồ ăn',
       messageLabel: 'Gửi lời chúc mừng đến cặp đôi',
       messagePlaceholder: 'Gửi lời chúc mừng...',
       submitBtn: 'TÔI SẼ ĐẾN CHUNG VUI',
@@ -988,6 +993,10 @@ export const translations = {
       guestCountUnitSingular: 'guest',
       guestCountSummary: 'Guests attending:',
       validationGuestCountRequired: 'Please select the number of guests',
+      mealLabel: 'Meal Preference *',
+      mealPlaceholder: '-- Select meal preference --',
+      mealSummary: 'Meal preference:',
+      validationMealRequired: 'Please select your meal preference',
       messageLabel: 'Wedding Wish / Message for the Couple',
       messagePlaceholder: 'Write your wedding wishes here...',
       submitBtn: "YES, I'LL BE THERE",
@@ -1341,6 +1350,10 @@ export const translations = {
       guestCountUnitSingular: '位',
       guestCountSummary: '出席人数：',
       validationGuestCountRequired: '请选择出席人数',
+      mealLabel: '用餐选择 *',
+      mealPlaceholder: '-- 请选择用餐偏好 --',
+      mealSummary: '用餐选择：',
+      validationMealRequired: '请选择用餐偏好',
       messageLabel: '送给新人的祝福寄语',
       messagePlaceholder: '请写下您送给新人的新婚祝福…',
       submitBtn: '确认出席喜宴',
@@ -1774,6 +1787,42 @@ export function LanguageProvider({ children }) {
     return { enabled, max, label, placeholder };
   }, [cms, isGroomSide, language, t]);
 
+  const rsvpMealConfig = React.useMemo(() => {
+    const activeSideKey = isGroomSide ? 'groom' : 'bride';
+    const sideCfg = cms?.[activeSideKey] || {};
+    const sideLoc = language === 'vi' ? sideCfg : sideCfg?.i18n?.[language] || {};
+    const enabled = sideCfg.rsvpMealEnabled !== false;
+    const rawOptions = Array.isArray(sideCfg.rsvpMealOptions)
+      ? sideCfg.rsvpMealOptions
+      : buildDefaultRsvpMealOptions();
+    const options = rawOptions
+      .filter((opt) => opt && opt.enabled !== false && opt.id)
+      .map((opt) => {
+        const localizedLabel =
+          (typeof opt.label === 'object' ? opt.label?.[language] || opt.label?.vi : opt.label) ||
+          opt.id;
+        return {
+          id: String(opt.id),
+          label: String(localizedLabel).trim() || String(opt.id),
+        };
+      });
+    const label =
+      (typeof sideLoc.rsvpMealLabel === 'string' && sideLoc.rsvpMealLabel.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealLabel === 'string' &&
+        sideCfg.rsvpMealLabel.trim()) ||
+      t.rsvp.mealLabel ||
+      'Phần đồ ăn *';
+    const placeholder =
+      (typeof sideLoc.rsvpMealPlaceholder === 'string' && sideLoc.rsvpMealPlaceholder.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealPlaceholder === 'string' &&
+        sideCfg.rsvpMealPlaceholder.trim()) ||
+      t.rsvp.mealPlaceholder ||
+      '-- Chọn phần đồ ăn --';
+    return { enabled, label, placeholder, options };
+  }, [cms, isGroomSide, language, t]);
+
   const rsvpLockConfig = React.useMemo(() => {
     const activeSideKey = isGroomSide ? 'groom' : 'bride';
     const sideCfg = cms?.[activeSideKey] || {};
@@ -1914,6 +1963,7 @@ export function LanguageProvider({ children }) {
         rsvpLockConfig,
         rsvpAttendance,
         rsvpGuestCountConfig,
+        rsvpMealConfig,
         sectionVisibility,
         effectivePlaylist,
         cmsSettings: cms,

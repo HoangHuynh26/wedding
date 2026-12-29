@@ -63,6 +63,7 @@ import weddingConfig from '../../config/weddingConfig';
 import {
   DEFAULT_MEDIA_SLOTS,
   DEFAULT_SECTION_VISIBILITY,
+  buildDefaultRsvpMealOptions,
   buildDefaultRsvpSideOptions,
   evaluateSideRsvpLock,
   formatVietnamLockDateTimeLocal,
@@ -3048,6 +3049,36 @@ export default function Admin() {
     [rsvpOptionSources, rsvpGroupMeta]
   );
 
+  const rsvpMealLabelLookup = useMemo(() => {
+    const mapBySide = { bride: new Map(), groom: new Map(), all: new Map() };
+    const defaultMeals = buildDefaultRsvpMealOptions();
+    for (const sideKey of ['bride', 'groom']) {
+      const list = Array.isArray(draft?.[sideKey]?.rsvpMealOptions)
+        ? draft[sideKey].rsvpMealOptions
+        : Array.isArray(settings?.[sideKey]?.rsvpMealOptions)
+          ? settings[sideKey].rsvpMealOptions
+          : defaultMeals;
+      for (const opt of list) {
+        if (!opt?.id) continue;
+        const labelVi =
+          (typeof opt.label === 'object' ? opt.label?.vi || opt.label?.en || opt.label?.zh : opt.label) || '';
+        const cleanLabel = String(labelVi).trim();
+        if (cleanLabel) {
+          mapBySide[sideKey].set(String(opt.id), cleanLabel);
+          if (!mapBySide.all.has(String(opt.id))) {
+            mapBySide.all.set(String(opt.id), cleanLabel);
+          }
+        }
+      }
+    }
+    return mapBySide;
+  }, [
+    draft?.bride?.rsvpMealOptions,
+    draft?.groom?.rsvpMealOptions,
+    settings?.bride?.rsvpMealOptions,
+    settings?.groom?.rsvpMealOptions,
+  ]);
+
   // ── RSVP Confirmations Filtering & Pagination ──
   const [rsvpFilter, setRsvpFilter] = useState('all');
   const [rsvpSearch, setRsvpSearch] = useState('');
@@ -3062,12 +3093,13 @@ export default function Admin() {
       }
       if (q) {
         const displaySide = formatRsvpDisplaySide(item);
-        const hay = `${item.fullName || ''} ${item.side || ''} ${displaySide} ${item.message || ''}`.toLowerCase();
+        const displayMeal = formatRsvpMeal(item, rsvpMealLabelLookup);
+        const hay = `${item.fullName || ''} ${item.side || ''} ${displaySide} ${displayMeal} ${item.message || ''}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
     });
-  }, [rsvps, rsvpFilter, rsvpSearch, rsvpOptionSources, formatRsvpDisplaySide]);
+  }, [rsvps, rsvpFilter, rsvpSearch, rsvpOptionSources, formatRsvpDisplaySide, rsvpMealLabelLookup]);
 
   const declinedRsvpCount = useMemo(
     () => filteredRsvps.filter((r) => r.attendance === false).length,
@@ -3156,6 +3188,7 @@ export default function Admin() {
         'embedMapUrl',
         'rsvpGuestCountEnabled',
         'rsvpGuestCountMax',
+        'rsvpMealEnabled',
         'rsvpLockAt',
         'rsvpLockMode',
       ]),
@@ -3339,6 +3372,75 @@ export default function Admin() {
 
   const resetRsvpSideOptions = (sideKey) => {
     setSideRsvpOptions(sideKey, () => buildDefaultRsvpSideOptions(sideKey));
+  };
+
+  const getSideRsvpMealOptions = (sideKey) => {
+    const list = draft?.[sideKey]?.rsvpMealOptions;
+    return Array.isArray(list) ? list : buildDefaultRsvpMealOptions();
+  };
+
+  const setSideRsvpMealOptions = (sideKey, updater) => {
+    setDraft((prev) => {
+      const sidePrev = prev[sideKey] || {};
+      const currentList = Array.isArray(sidePrev.rsvpMealOptions)
+        ? sidePrev.rsvpMealOptions
+        : buildDefaultRsvpMealOptions();
+      return {
+        ...prev,
+        [sideKey]: {
+          ...sidePrev,
+          rsvpMealOptions: updater(currentList),
+        },
+      };
+    });
+  };
+
+  const toggleRsvpMealOption = (sideKey, optId) => {
+    setSideRsvpMealOptions(sideKey, (list) =>
+      list.map((item) =>
+        item.id === optId ? { ...item, enabled: item.enabled === false } : item
+      )
+    );
+  };
+
+  const updateRsvpMealOptionLabel = (sideKey, optId, value, lang = sidePreviewLang) => {
+    setSideRsvpMealOptions(sideKey, (list) =>
+      list.map((item) => {
+        if (item.id !== optId) return item;
+        const prevLabel = item.label && typeof item.label === 'object' ? item.label : {};
+        return {
+          ...item,
+          label: {
+            ...prevLabel,
+            [lang]: value,
+          },
+        };
+      })
+    );
+  };
+
+  const addRsvpMealOption = (sideKey) => {
+    const newId = `meal_${Date.now().toString(36)}`;
+    setSideRsvpMealOptions(sideKey, (list) => [
+      ...list,
+      {
+        id: newId,
+        enabled: true,
+        label: {
+          vi: 'Khẩu phần khác',
+          en: 'Special Meal',
+          zh: '其他餐食',
+        },
+      },
+    ]);
+  };
+
+  const removeRsvpMealOption = (sideKey, optId) => {
+    setSideRsvpMealOptions(sideKey, (list) => list.filter((item) => item.id !== optId));
+  };
+
+  const resetRsvpMealOptions = (sideKey) => {
+    setSideRsvpMealOptions(sideKey, () => buildDefaultRsvpMealOptions());
   };
 
   // ── Database Auxiliary Content, Theme & Media Updaters ──
@@ -4708,6 +4810,165 @@ export default function Admin() {
                       />
                     </div>
                   </div>
+                )}
+              </div>
+
+              {/* Per-Side Customizable "Phần đồ ăn (Mặn / Chay)" Settings */}
+              <div className={styles.rsvpOptionsBlock} style={{ marginTop: 14 }}>
+                <div className={styles.rsvpOptionsHeader}>
+                  <div>
+                    <h4 className={styles.rsvpOptionsTitle}>
+                      Tùy chỉnh mục &ldquo;Phần đồ ăn (Mặn / Chay)&rdquo; ({sidePreviewLang.toUpperCase()})
+                    </h4>
+                    <p className={styles.rsvpOptionsHint}>
+                      Bắt buộc khách chọn phần ăn trước khi xác nhận (không chọn sẵn mặc định). Có thể sửa tiêu đề, dòng gợi ý và nội dung từng lựa chọn riêng cho{' '}
+                      {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}.
+                    </p>
+                  </div>
+                  <div className={styles.rsvpOptionsActions}>
+                    <label className={styles.rsvpOptionCheckLabel}>
+                      <input
+                        type="checkbox"
+                        checked={draft?.[sideKey]?.rsvpMealEnabled !== false}
+                        onChange={(e) =>
+                          updateSideField(sideKey, 'rsvpMealEnabled', e.target.checked)
+                        }
+                      />
+                      <span>
+                        {draft?.[sideKey]?.rsvpMealEnabled !== false ? 'Hiện' : 'Ẩn'}
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {draft?.[sideKey]?.rsvpMealEnabled !== false && (
+                  <>
+                    <div className={styles.fieldGrid2} style={{ marginTop: 10 }}>
+                      <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                        <label>
+                          Tiêu đề mục ({sidePreviewLang.toUpperCase()})
+                        </label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder={
+                            sidePreviewLang === 'en'
+                              ? 'Meal Preference *'
+                              : sidePreviewLang === 'zh'
+                                ? '用餐选择 *'
+                                : 'Phần đồ ăn *'
+                          }
+                          value={sideObj.rsvpMealLabel || ''}
+                          onChange={(e) =>
+                            updateSideField(sideKey, 'rsvpMealLabel', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                        <label>
+                          Dòng gợi ý trong ô chọn ({sidePreviewLang.toUpperCase()})
+                        </label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder={
+                            sidePreviewLang === 'en'
+                              ? '-- Select meal preference --'
+                              : sidePreviewLang === 'zh'
+                                ? '-- 请选择用餐偏好 --'
+                                : '-- Chọn phần đồ ăn --'
+                          }
+                          value={sideObj.rsvpMealPlaceholder || ''}
+                          onChange={(e) =>
+                            updateSideField(sideKey, 'rsvpMealPlaceholder', e.target.value)
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className={styles.rsvpOptionsHeader}
+                      style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #e2e8f0' }}
+                    >
+                      <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
+                        Các lựa chọn phần đồ ăn ({sidePreviewLang.toUpperCase()})
+                      </span>
+                      <div className={styles.rsvpOptionsActions}>
+                        <button
+                          type="button"
+                          className={styles.btnSmallOutline}
+                          onClick={() => addRsvpMealOption(sideKey)}
+                        >
+                          <Plus size={12} />
+                          <span>Thêm lựa chọn</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.btnSmallOutline}
+                          title="Khôi phục 2 lựa chọn Món mặn & Món chay mặc định"
+                          onClick={() => {
+                            resetRsvpMealOptions(sideKey);
+                            showToast('✓ Đã đặt lại 2 lựa chọn Mặn / Chay mặc định (bấm Lưu để cập nhật)!');
+                          }}
+                        >
+                          <RotateCcw size={12} />
+                          <span>Mặc định</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className={styles.rsvpOptionList}>
+                      {getSideRsvpMealOptions(sideKey).map((opt) => {
+                        const isEnabled = opt.enabled !== false;
+                        const labelValue =
+                          (typeof opt.label === 'object'
+                            ? opt.label?.[sidePreviewLang] ?? opt.label?.vi
+                            : opt.label) || '';
+                        return (
+                          <div
+                            key={opt.id}
+                            className={`${styles.rsvpOptionRow} ${
+                              !isEnabled ? styles.rsvpOptionRowDisabled : ''
+                            }`}
+                          >
+                            <label className={styles.rsvpOptionCheckLabel}>
+                              <input
+                                type="checkbox"
+                                checked={isEnabled}
+                                onChange={() => toggleRsvpMealOption(sideKey, opt.id)}
+                              />
+                              <span>{isEnabled ? 'Hiện' : 'Ẩn'}</span>
+                            </label>
+                            <input
+                              type="text"
+                              className={`${styles.textInput} ${styles.rsvpOptionInput}`}
+                              placeholder="Nội dung lựa chọn (VD: Món mặn, Món chay)..."
+                              value={labelValue}
+                              onChange={(e) =>
+                                updateRsvpMealOptionLabel(
+                                  sideKey,
+                                  opt.id,
+                                  e.target.value,
+                                  sidePreviewLang
+                                )
+                              }
+                            />
+                            <button
+                              type="button"
+                              className={styles.iconDangerBtn}
+                              title="Xoá lựa chọn này"
+                              onClick={() => {
+                                removeRsvpMealOption(sideKey, opt.id);
+                                showToast('✓ Đã xoá lựa chọn phần đồ ăn (bấm Lưu để cập nhật)!');
+                              }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
               </div>
 
@@ -8011,6 +8272,7 @@ export default function Admin() {
                             'Thiệp xác nhận',
                             'Khách của',
                             'Số người tham dự',
+                            'Phần đồ ăn',
                             'Trạng thái',
                             'Lời chúc',
                             'Thời gian xác nhận',
@@ -8023,6 +8285,7 @@ export default function Admin() {
                               : 'Nhà Gái (17/01/2027)',
                             formatRsvpDisplaySide(r),
                             formatRsvpCount(r),
+                            formatRsvpMeal(r, rsvpMealLabelLookup),
                             r.attendance === false ? 'Không tham dự' : 'Xác nhận tham dự',
                             r.message,
                             formatAdminDateTime(r),
@@ -8123,6 +8386,7 @@ export default function Admin() {
                             <th className={styles.rsvpNowrapCol}>Thiệp xác nhận</th>
                             <th className={styles.rsvpNowrapCol}>Khách của</th>
                             <th className={styles.rsvpNowrapCol}>Số người</th>
+                            <th className={styles.rsvpNowrapCol}>Phần đồ ăn</th>
                             <th className={styles.rsvpNowrapCol}>Trạng thái</th>
                             <th className={styles.rsvpMessageCol}>Lời chúc</th>
                             <th className={styles.rsvpNowrapCol}>Thời gian</th>
@@ -8166,6 +8430,23 @@ export default function Admin() {
                                       {formatRsvpCount(r)}
                                     </span>
                                   )}
+                                </td>
+                                <td data-label="Phần đồ ăn" className={styles.rsvpNowrapCol}>
+                                  {(() => {
+                                    if (r.attendance === false) return '—';
+                                    const mealText = resolveSavedRsvpMealText(r, rsvpMealLabelLookup);
+                                    if (!mealText) {
+                                      return <span className={styles.mealUnknownText}>- chưa biết</span>;
+                                    }
+                                    const isVeg =
+                                      r.mealPreferenceId === 'vegetarian' ||
+                                      /\bchay\b|vegetarian|vegan|素/i.test(mealText);
+                                    return (
+                                      <span className={isVeg ? styles.mealVegBadge : styles.mealSavoryBadge}>
+                                        {mealText}
+                                      </span>
+                                    );
+                                  })()}
                                 </td>
                                 <td data-label="Trạng thái" className={styles.rsvpNowrapCol}>
                                   <span className={r.attendance === false ? styles.statusDeclinedPill : styles.statusActivePill}>
@@ -8812,4 +9093,21 @@ function formatRsvpCount(record) {
   const n = Number(record.guestCount) || 1;
   const plus = record.guestCountPlus ?? (n >= 4);
   return String(n) + (plus ? "+" : "") + " người";
+}
+
+function resolveSavedRsvpMealText(record, mealLookup) {
+  if (!record || record.attendance === false) return '';
+  const sideKey = record.invitationType === 'groom' ? 'groom' : 'bride';
+  const mealId = String(record.mealPreferenceId || '').trim();
+  if (mealId && mealLookup) {
+    const bySide = mealLookup[sideKey]?.get(mealId) || mealLookup.all?.get(mealId);
+    if (bySide) return bySide;
+  }
+  return String(record.mealPreference || '').trim();
+}
+
+function formatRsvpMeal(record, mealLookup) {
+  if (!record || record.attendance === false) return '—';
+  const text = resolveSavedRsvpMealText(record, mealLookup);
+  return text || '- chưa biết';
 }
