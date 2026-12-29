@@ -9,7 +9,7 @@ const {
 const confirmationColumns =
   'id, full_name, side, invitation_type, language, attendance, submitted_at, make_status';
 const extendedConfirmationColumns =
-  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, guest_count_plus, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
+  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, guest_count_plus, meal_preference, meal_preference_id, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
 const linkedConfirmationColumns = `${extendedConfirmationColumns}, invitation_id`;
 const publicRsvpScope = `(to_jsonb(wedding_rsvps)->>'invitation_id') IS NULL
   AND COALESCE(to_jsonb(wedding_rsvps)->>'guest_key', '') NOT LIKE 'invitation:%'`;
@@ -104,6 +104,14 @@ function normalizeRsvp(body = {}, invitation = null) {
     Number.isInteger(parsedGuestCount) && parsedGuestCount >= 1 && parsedGuestCount <= 10
       ? parsedGuestCount
       : 1;
+  const rawMealPreference =
+    typeof body.mealPreference === 'string'
+      ? body.mealPreference.trim().normalize('NFC').slice(0, 120)
+      : '';
+  const rawMealPreferenceId =
+    typeof body.mealPreferenceId === 'string'
+      ? body.mealPreferenceId.trim().slice(0, 80)
+      : '';
 
   return {
     fullName: typeof body.fullName === 'string' ? body.fullName.trim().normalize('NFC') : '',
@@ -116,6 +124,8 @@ function normalizeRsvp(body = {}, invitation = null) {
     attendance,
     guestCount: attendance ? guestCount : 0,
     guestCountPlus: attendance && guestCount >= 4 && body.guestCountPlus !== false,
+    mealPreference: attendance ? rawMealPreference : '',
+    mealPreferenceId: attendance ? rawMealPreferenceId : '',
     message: typeof body.message === 'string' ? body.message.trim().slice(0, 1000) : '',
     personalizedGuest,
     personalizedInviter,
@@ -130,6 +140,14 @@ function toConfirmation(row) {
     Number.isInteger(rawGuestCount) && rawGuestCount >= 1 && rawGuestCount <= 10
       ? rawGuestCount
       : 1;
+  const mealPreference =
+    row.attendance === false || typeof row.meal_preference !== 'string'
+      ? ''
+      : row.meal_preference.trim();
+  const mealPreferenceId =
+    row.attendance === false || typeof row.meal_preference_id !== 'string'
+      ? ''
+      : row.meal_preference_id.trim();
   return {
     id: row.id,
     fullName: row.full_name,
@@ -141,6 +159,8 @@ function toConfirmation(row) {
     attendance: row.attendance,
     guestCount: row.attendance === false ? 0 : guestCount,
     guestCountPlus: row.attendance !== false && (row.guest_count_plus ?? (guestCount >= 4)),
+    mealPreference,
+    mealPreferenceId,
     message: typeof row.message === 'string' ? row.message : '',
     dateFormatted: formatDateTimeICT(submittedAt),
     submittedAt: submittedAt.toISOString(),
@@ -339,6 +359,7 @@ function buildMakePayload({
   invitationType,
   language,
   attendance,
+  mealPreference,
   message,
   submittedAt,
 }) {
@@ -350,6 +371,7 @@ function buildMakePayload({
     invitationType,
     language,
     attendance,
+    mealPreference: mealPreference || '',
     message,
     dateFormatted: formatDateTimeICT(ts),
     submittedAt: ts.toISOString(),
@@ -380,6 +402,7 @@ async function dispatchToMakeFirst({ id, rsvp, submittedAt }) {
     invitationType: rsvp.invitationType,
     language: rsvp.language,
     attendance: rsvp.attendance,
+    mealPreference: rsvp.mealPreference,
     message: rsvp.message,
     submittedAt,
   });
@@ -437,9 +460,10 @@ async function insertRsvpAfterMake(
            id, full_name, side, side_id, invitation_type, language, attendance, guest_count, submitted_at,
            updated_at, request_fingerprint, make_status, message, make_attempts,
            next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
-           guest_key, personalized_guest, personalized_inviter, invitation_id, guest_count_plus
+           guest_key, personalized_guest, personalized_inviter, invitation_id, guest_count_plus,
+           meal_preference, meal_preference_id
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
          ON CONFLICT (id) DO NOTHING
          RETURNING ${linkedConfirmationColumns}`,
         [
@@ -465,6 +489,8 @@ async function insertRsvpAfterMake(
           rsvp.personalizedInviter || '',
           rsvp.invitationId,
           rsvp.guestCountPlus,
+          rsvp.mealPreference || null,
+          rsvp.mealPreferenceId || null,
         ]
       );
       return result.rows[0];
@@ -475,9 +501,10 @@ async function insertRsvpAfterMake(
          id, full_name, side, side_id, invitation_type, language, attendance, guest_count, submitted_at,
          updated_at, request_fingerprint, make_status, message, make_attempts,
          next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
-         guest_key, personalized_guest, personalized_inviter, guest_count_plus
+         guest_key, personalized_guest, personalized_inviter, guest_count_plus,
+         meal_preference, meal_preference_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '', $18)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '', $18, $19, $20)
        ON CONFLICT (id) DO NOTHING
        RETURNING ${extendedConfirmationColumns}`,
       [
@@ -499,6 +526,8 @@ async function insertRsvpAfterMake(
         makeResult.attemptedAt,
         makeResult.httpStatus,
         rsvp.guestCountPlus,
+        rsvp.mealPreference || null,
+        rsvp.mealPreferenceId || null,
       ]
     );
     return result.rows[0];
@@ -545,7 +574,7 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
       : existingRow.make_status;
 
   const linked = Boolean(rsvp.invitationId);
-  const scope = linked ? 'invitation_id = $14 AND invitation_type = $15' : publicRsvpScope;
+  const scope = linked ? 'invitation_id = $16 AND invitation_type = $17' : publicRsvpScope;
   const updated = await db.query(
     `UPDATE wedding_rsvps
      SET full_name = $2,
@@ -555,6 +584,8 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
          attendance = $6,
          guest_count = $7,
          guest_count_plus = $13,
+         meal_preference = $14,
+         meal_preference_id = $15,
          message = $8,
          personalized_guest = CASE WHEN $9 <> '' THEN $9 ELSE personalized_guest END,
          personalized_inviter = $10,
@@ -577,6 +608,8 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
       fingerprint,
       nextMakeStatus,
       rsvp.guestCountPlus,
+      rsvp.mealPreference || null,
+      rsvp.mealPreferenceId || null,
       ...(linked ? [rsvp.invitationId, rsvp.invitationType] : []),
     ]
   );
@@ -595,6 +628,9 @@ function rsvpFingerprint(rsvp) {
         attendance: rsvp.attendance,
         guestCount: rsvp.guestCount || 1,
         ...(rsvp.guestCount >= 4 && !rsvp.guestCountPlus ? { guestCountPlus: false } : {}),
+        ...(rsvp.mealPreference
+          ? { mealPreference: rsvp.mealPreference, mealPreferenceId: rsvp.mealPreferenceId || '' }
+          : {}),
         message: rsvp.message,
         personalizedGuest: rsvp.personalizedGuest || '',
         ...(rsvp.invitationId ? { invitationId: rsvp.invitationId } : {}),
@@ -661,7 +697,7 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
 
   if (submissionId) {
     const existing = await query(
-      `SELECT ${confirmationColumns}, message, request_fingerprint FROM wedding_rsvps WHERE id = $1`,
+      `SELECT ${extendedConfirmationColumns}, request_fingerprint FROM wedding_rsvps WHERE id = $1`,
       [submissionId]
     );
     if (existing.rows[0]) {
@@ -680,7 +716,7 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
             `UPDATE wedding_rsvps
              SET make_status = 'sent', make_delivered_at = now(), make_attempts = make_attempts + 1
              WHERE id = $1
-             RETURNING ${confirmationColumns}, message`,
+             RETURNING ${extendedConfirmationColumns}`,
             [prev.id]
           );
           return { row: updated.rows[0] || prev, duplicate: true };
@@ -702,14 +738,14 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
     if (inserted) return { row: inserted, duplicate: false };
 
     const raceWinner = await query(
-      `SELECT ${confirmationColumns}, message FROM wedding_rsvps WHERE id = $1 AND request_fingerprint = $2`,
+      `SELECT ${extendedConfirmationColumns} FROM wedding_rsvps WHERE id = $1 AND request_fingerprint = $2`,
       [submissionId, fingerprint]
     );
     return { row: raceWinner.rows[0] || null, duplicate: true };
   }
 
   const recent = await query(
-    `SELECT ${confirmationColumns}, message FROM wedding_rsvps
+    `SELECT ${extendedConfirmationColumns} FROM wedding_rsvps
       WHERE request_fingerprint = $1 AND submitted_at >= now() - interval '30 seconds'
       ORDER BY submitted_at DESC LIMIT 1`,
     [fingerprint]
@@ -729,7 +765,7 @@ async function submitRsvpMakeFirst(rsvp, submissionId) {
       fingerprint,
     ]);
     const checkAgain = await db.query(
-      `SELECT ${confirmationColumns}, message FROM wedding_rsvps
+      `SELECT ${extendedConfirmationColumns} FROM wedding_rsvps
         WHERE request_fingerprint = $1 AND submitted_at >= now() - interval '30 seconds'
         ORDER BY submitted_at DESC LIMIT 1`,
       [fingerprint]
@@ -1005,7 +1041,8 @@ async function listPublicSideWishes(invitationType = 'bride', language = 'vi') {
 async function listRsvps(invitationType) {
   try {
     const { rows } = await query(
-      `SELECT ${confirmationColumns}, side_id, guest_count, guest_count_plus, updated_at, message,
+      `SELECT ${confirmationColumns}, side_id, guest_count, guest_count_plus,
+        meal_preference, meal_preference_id, updated_at, message,
         to_jsonb(wedding_rsvps)->>'invitation_id' AS invitation_id FROM wedding_rsvps
         WHERE ($1::text IS NULL OR invitation_type = $1)
         ORDER BY submitted_at DESC, id`,
@@ -1140,6 +1177,7 @@ async function sendMakeDelivery(row, webhook) {
     invitationType: row.invitation_type,
     language: row.language,
     attendance: row.attendance,
+    mealPreference: row.meal_preference || '',
     message: row.message,
     submittedAt: row.submitted_at,
   });

@@ -70,6 +70,7 @@ export default function RSVP() {
     rsvpLockConfig,
     rsvpAttendance,
     rsvpGuestCountConfig,
+    rsvpMealConfig,
     media,
   } = useLanguage();
   const { guestName, inviterName, inviteId } = useInvitationParams();
@@ -152,11 +153,38 @@ export default function RSVP() {
     [sideOptions, defaultSideId]
   );
 
+  const mealOptions = useMemo(
+    () => (Array.isArray(rsvpMealConfig?.options) ? rsvpMealConfig.options : []),
+    [rsvpMealConfig?.options]
+  );
+
+  const resolveMealIdFromSaved = useCallback(
+    (savedRsvp) => {
+      if (!savedRsvp || savedRsvp.attendance === false) return '';
+      if (
+        savedRsvp.mealPreferenceId &&
+        mealOptions.some((o) => o.id === savedRsvp.mealPreferenceId)
+      ) {
+        return savedRsvp.mealPreferenceId;
+      }
+      const savedMealLower = String(savedRsvp.mealPreference || '').trim().toLowerCase();
+      if (savedMealLower) {
+        const matched = mealOptions.find(
+          (o) => String(o.label || '').trim().toLowerCase() === savedMealLower
+        );
+        if (matched) return matched.id;
+      }
+      return '';
+    },
+    [mealOptions]
+  );
+
   const [formData, setFormData] = useState({
     fullName: cleanPersonalizedGuest || '',
     sideId: defaultSideId,
     attendance: true,
     guestCount: '',
+    mealId: '',
     message: '',
   });
 
@@ -322,6 +350,26 @@ export default function RSVP() {
       parsedGuestCount >= 1 &&
       parsedGuestCount <= maxGuestCount;
 
+  const showMealField =
+    formData.attendance && rsvpMealConfig?.enabled !== false && mealOptions.length > 0;
+  const selectedMealOption = useMemo(
+    () => mealOptions.find((opt) => opt.id === formData.mealId) || null,
+    [mealOptions, formData.mealId]
+  );
+  const isMealValid = !showMealField ? true : Boolean(selectedMealOption);
+
+  const formatSavedMealLabel = useCallback(
+    (guestRecord) => {
+      if (!guestRecord || guestRecord.attendance === false) return '';
+      if (guestRecord.mealPreferenceId) {
+        const matched = mealOptions.find((o) => o.id === guestRecord.mealPreferenceId);
+        if (matched?.label) return matched.label;
+      }
+      return String(guestRecord.mealPreference || '').trim();
+    },
+    [mealOptions]
+  );
+
   const formatGuestCountLabel = (count, plus) => {
     const n = Number(count) || 1;
     if (plus ?? (maxGuestCount >= 4 && n >= maxGuestCount)) {
@@ -352,6 +400,11 @@ export default function RSVP() {
         t.rsvp.validationGuestCountRequired || 'Vui lòng chọn số người tham dự';
     }
 
+    if (!isMealValid) {
+      newErrors.mealId =
+        t.rsvp.validationMealRequired || 'Vui lòng chọn phần đồ ăn';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -379,6 +432,7 @@ export default function RSVP() {
       sideId: resolveOptionIdFromSaved(confirmedGuest),
       attendance: confirmedGuest.attendance !== false,
       guestCount: confirmedGuest.attendance !== false && confirmedGuest.guestCount ? String(confirmedGuest.guestCount) : '',
+      mealId: resolveMealIdFromSaved(confirmedGuest),
       message: confirmedGuest.message || '',
     });
     setErrors({});
@@ -421,6 +475,7 @@ export default function RSVP() {
         sideId: defaultSideId,
         attendance: true,
         guestCount: '',
+        mealId: '',
         message: '',
       });
       window.setTimeout(() => {
@@ -460,6 +515,10 @@ export default function RSVP() {
         guestCountPlus: showGuestCountField && isEditingWish && Number(confirmedGuest?.guestCount) === parsedGuestCount
           ? (confirmedGuest.guestCountPlus ?? parsedGuestCount >= 4)
           : showGuestCountField && parsedGuestCount >= 4 && parsedGuestCount === maxGuestCount,
+        mealPreference:
+          !formData.attendance || !showMealField ? '' : selectedMealOption?.label || '',
+        mealPreferenceId:
+          !formData.attendance || !showMealField ? '' : selectedMealOption?.id || '',
         invitationType: activeSideKey,
         language,
         message: formData.message.trim(),
@@ -782,12 +841,8 @@ export default function RSVP() {
                               </div>
                             </div>
                           )}
-                        </div>
 
-                        <div className={styles.columnDivider} aria-hidden="true" />
-
-                        <div className={styles.rightColumn}>
-                          {/* 3. Number of Guests (Customizable dropdown above Wedding Wish) */}
+                          {/* 3. Number of Guests (Under Guest Side on Desktop & Mobile) */}
                           {showGuestCountField && (
                             <div className={styles.fieldRow}>
                               <label htmlFor="guestCount" className={styles.fieldLabel}>
@@ -820,8 +875,46 @@ export default function RSVP() {
                               )}
                             </div>
                           )}
+                        </div>
 
-                          {/* 4. Wedding Wish — Ruled Fine Cotton Letter Paper */}
+                        <div className={styles.columnDivider} aria-hidden="true" />
+
+                        <div className={styles.rightColumn}>
+                          {/* 4. Meal Preference (Customizable required dropdown: Savory / Vegetarian) */}
+                          {showMealField && (
+                            <div className={styles.fieldRow}>
+                              <label htmlFor="mealId" className={styles.fieldLabel}>
+                                {rsvpMealConfig?.label || t.rsvp.mealLabel || 'Phần đồ ăn *'}
+                              </label>
+                              <select
+                                id="mealId"
+                                name="mealId"
+                                value={formData.mealId}
+                                onChange={handleChange}
+                                className={`${styles.paperSelect} ${
+                                  !formData.mealId ? styles.paperSelectPlaceholder : ''
+                                } ${errors.mealId ? styles.inputError : ''}`}
+                                disabled={isSubmitting}
+                                required
+                              >
+                                <option value="">
+                                  {rsvpMealConfig?.placeholder ||
+                                    t.rsvp.mealPlaceholder ||
+                                    '-- Chọn phần đồ ăn --'}
+                                </option>
+                                {mealOptions.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              {errors.mealId && (
+                                <span className={styles.errorText}>{errors.mealId}</span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 5. Wedding Wish — Ruled Fine Cotton Letter Paper */}
                           <div className={`${styles.fieldRow} ${styles.wishFieldRow}`}>
                             <label htmlFor="message" className={styles.desktopWishHeading}>
                               {desktopWishHeading}
@@ -860,8 +953,8 @@ export default function RSVP() {
                           id="rsvp-submit-btn"
                           className={`${styles.doubleBorderSubmit} ${
                             isSubmitting ? styles.isSubmitting : ''
-                          } ${!isGuestCountValid ? styles.submitDisabled : ''}`}
-                          disabled={isSubmitting || !isGuestCountValid}
+                          } ${!isGuestCountValid || !isMealValid ? styles.submitDisabled : ''}`}
+                          disabled={isSubmitting || !isGuestCountValid || !isMealValid}
                           aria-busy={isSubmitting}
                           aria-label={isSubmitting ? submittingButtonText : submitButtonText}
                         >
@@ -947,6 +1040,12 @@ export default function RSVP() {
                             </>
                           )}
                         </div>
+                        {confirmedGuest?.attendance !== false && formatSavedMealLabel(confirmedGuest) && (
+                          <div>
+                            <strong>{t.rsvp.mealSummary || 'Phần đồ ăn:'}</strong>{' '}
+                            {formatSavedMealLabel(confirmedGuest)}
+                          </div>
+                        )}
                         {confirmedGuest?.message && (
                           <div className={styles.summaryMessageRow}>
                             <strong>{t.rsvp.messageSummary}</strong> “{confirmedGuest.message}”
