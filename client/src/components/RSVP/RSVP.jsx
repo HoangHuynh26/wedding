@@ -185,6 +185,8 @@ export default function RSVP() {
     attendance: true,
     guestCount: '',
     mealId: '',
+    altMealCount: 0,
+    mealNote: '',
     message: '',
   });
 
@@ -358,16 +360,85 @@ export default function RSVP() {
   );
   const isMealValid = !showMealField ? true : Boolean(selectedMealOption);
 
+  const isSelectedMealVeg = useMemo(() => {
+    if (!selectedMealOption) return false;
+    return (
+      selectedMealOption.id === 'vegetarian' ||
+      /\bchay\b|vegetarian|vegan|素/i.test(selectedMealOption.label || '')
+    );
+  }, [selectedMealOption]);
+
+  const showAltMealStepper =
+    showMealField &&
+    Boolean(selectedMealOption) &&
+    isGuestCountValid &&
+    parsedGuestCount > 1;
+
+  const clampedAltMealCount = showAltMealStepper
+    ? Math.max(0, Math.min(parsedGuestCount, Number(formData.altMealCount) || 0))
+    : 0;
+
+  const altMealPromptNodes = useMemo(() => {
+    if (!showAltMealStepper) return null;
+    const isPlusCount = parsedGuestCount >= 4 && parsedGuestCount === maxGuestCount;
+    const countToken = isPlusCount ? `${parsedGuestCount}+` : String(parsedGuestCount);
+    const tpl = isSelectedMealVeg
+      ? rsvpMealConfig?.askSavoryPrompt ||
+        t.rsvp.mealAskSavoryPrompt ||
+        'Trong tổng số {count} người tham dự, có ai dùng món mặn không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:'
+      : rsvpMealConfig?.askVegPrompt ||
+        t.rsvp.mealAskVegPrompt ||
+        'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:';
+    const resolved = tpl.replace(/\{count\}/g, countToken);
+    const escapedCount = countToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const highlightRe = new RegExp(
+      `(\\*\\*[^*]+\\*\\*|${escapedCount}\\s*(?:người|khách|guests?|位)|\\b${escapedCount}\\b|món chay|món mặn|đồ chay|đồ mặn|phần chay|phần mặn|ăn chay|ăn mặn|vegetarian meal|savory meal|vegetarian|savory|素食|荤食)`,
+      'giu'
+    );
+    const parts = resolved.split(highlightRe);
+    return parts.map((part, idx) => {
+      if (!part) return null;
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        return (
+          <strong key={idx} className={styles.mealSplitStrong}>
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (idx % 2 === 1) {
+        return (
+          <strong key={idx} className={styles.mealSplitStrong}>
+            {part}
+          </strong>
+        );
+      }
+      return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+  }, [showAltMealStepper, parsedGuestCount, maxGuestCount, isSelectedMealVeg, rsvpMealConfig, t.rsvp]);
+
   const formatSavedMealLabel = useCallback(
     (guestRecord) => {
       if (!guestRecord || guestRecord.attendance === false) return '';
-      if (guestRecord.mealPreferenceId) {
+      const sCount =
+        guestRecord.savoryCount !== null && guestRecord.savoryCount !== undefined
+          ? Number(guestRecord.savoryCount)
+          : null;
+      const vCount =
+        guestRecord.vegetarianCount !== null && guestRecord.vegetarianCount !== undefined
+          ? Number(guestRecord.vegetarianCount)
+          : null;
+      if (sCount !== null && vCount !== null && sCount > 0 && vCount > 0) {
+        const savoryUnit = t.rsvp.mealSplitSavoryUnit || 'món mặn';
+        const vegUnit = t.rsvp.mealSplitVegUnit || 'món chay';
+        return `${sCount} ${savoryUnit} · ${vCount} ${vegUnit}`;
+      }
+      if (guestRecord.mealPreferenceId && guestRecord.mealPreferenceId !== 'mixed') {
         const matched = mealOptions.find((o) => o.id === guestRecord.mealPreferenceId);
         if (matched?.label) return matched.label;
       }
       return String(guestRecord.mealPreference || '').trim();
     },
-    [mealOptions]
+    [mealOptions, t.rsvp]
   );
 
   const formatGuestCountLabel = (count, plus) => {
@@ -412,7 +483,17 @@ export default function RSVP() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     if (name === 'fullName' && isPersonalizedCard) return;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormData((prev) => {
+      if (name === 'mealId') {
+        return { ...prev, mealId: value, altMealCount: 0 };
+      }
+      if (name === 'guestCount') {
+        const nextMax = Number(value) || 0;
+        const nextAlt = nextMax <= 1 ? 0 : Math.min(nextMax, Number(prev.altMealCount) || 0);
+        return { ...prev, guestCount: value, altMealCount: nextAlt };
+      }
+      return { ...prev, [name]: value };
+    });
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: '' }));
     }
@@ -421,18 +502,47 @@ export default function RSVP() {
     }
   };
 
+  const handleAdjustAltMealCount = (rawNext) => {
+    const maxAllowed = isGuestCountValid && parsedGuestCount > 1 ? parsedGuestCount : 0;
+    const clamped = Math.max(0, Math.min(maxAllowed, Number.isFinite(rawNext) ? Math.trunc(rawNext) : 0));
+    setFormData((prev) => ({ ...prev, altMealCount: clamped }));
+  };
+
   const handleSelectSide = (sideId) => {
     setFormData((prev) => ({ ...prev, sideId }));
   };
 
   const handleStartEditWish = () => {
     if (isSideLocked || !confirmedGuest) return;
+    let initialMealId = resolveMealIdFromSaved(confirmedGuest);
+    let initialAltCount = 0;
+    const sCount =
+      confirmedGuest.savoryCount !== null && confirmedGuest.savoryCount !== undefined
+        ? Number(confirmedGuest.savoryCount)
+        : null;
+    const vCount =
+      confirmedGuest.vegetarianCount !== null && confirmedGuest.vegetarianCount !== undefined
+        ? Number(confirmedGuest.vegetarianCount)
+        : null;
+    if (confirmedGuest.attendance !== false && sCount !== null && vCount !== null && sCount > 0 && vCount > 0) {
+      const savoryOpt = mealOptions.find((o) => o.id === 'savory') || mealOptions[0];
+      const vegOpt = mealOptions.find((o) => o.id === 'vegetarian') || mealOptions[1] || mealOptions[0];
+      if (sCount >= vCount && savoryOpt) {
+        initialMealId = savoryOpt.id;
+        initialAltCount = vCount;
+      } else if (vegOpt) {
+        initialMealId = vegOpt.id;
+        initialAltCount = sCount;
+      }
+    }
     setFormData({
       fullName: isPersonalizedCard ? cleanPersonalizedGuest : (confirmedGuest.fullName || ''),
       sideId: resolveOptionIdFromSaved(confirmedGuest),
       attendance: confirmedGuest.attendance !== false,
       guestCount: confirmedGuest.attendance !== false && confirmedGuest.guestCount ? String(confirmedGuest.guestCount) : '',
-      mealId: resolveMealIdFromSaved(confirmedGuest),
+      mealId: initialMealId,
+      altMealCount: initialAltCount,
+      mealNote: confirmedGuest.attendance !== false ? (confirmedGuest.mealNote || '') : '',
       message: confirmedGuest.message || '',
     });
     setErrors({});
@@ -476,6 +586,8 @@ export default function RSVP() {
         attendance: true,
         guestCount: '',
         mealId: '',
+        altMealCount: 0,
+        mealNote: '',
         message: '',
       });
       window.setTimeout(() => {
@@ -507,18 +619,54 @@ export default function RSVP() {
     try {
       const sideLabel = selectedOption.label;
       const sideId = selectedOption.id || '';
+      const totalAttending = !formData.attendance ? 0 : showGuestCountField ? parsedGuestCount : 1;
+      const splitActive = showAltMealStepper && clampedAltMealCount > 0;
+      const splitSavory = splitActive
+        ? isSelectedMealVeg
+          ? clampedAltMealCount
+          : Math.max(0, totalAttending - clampedAltMealCount)
+        : null;
+      const splitVeg = splitActive
+        ? isSelectedMealVeg
+          ? Math.max(0, totalAttending - clampedAltMealCount)
+          : clampedAltMealCount
+        : null;
       const details = {
         fullName: isPersonalizedCard ? cleanPersonalizedGuest : formData.fullName.trim(),
         side: sideLabel,
         sideId,
-        guestCount: !formData.attendance ? 0 : showGuestCountField ? parsedGuestCount : 1,
+        guestCount: totalAttending,
         guestCountPlus: showGuestCountField && isEditingWish && Number(confirmedGuest?.guestCount) === parsedGuestCount
           ? (confirmedGuest.guestCountPlus ?? parsedGuestCount >= 4)
           : showGuestCountField && parsedGuestCount >= 4 && parsedGuestCount === maxGuestCount,
         mealPreference:
-          !formData.attendance || !showMealField ? '' : selectedMealOption?.label || '',
+          !formData.attendance || !showMealField
+            ? ''
+            : splitActive && splitSavory > 0 && splitVeg > 0
+              ? `${splitSavory} Mặn · ${splitVeg} Chay`
+              : splitActive && splitVeg > 0 && splitSavory === 0
+                ? 'Món chay'
+                : splitActive && splitSavory > 0 && splitVeg === 0
+                  ? 'Món mặn'
+                  : selectedMealOption?.label || '',
         mealPreferenceId:
-          !formData.attendance || !showMealField ? '' : selectedMealOption?.id || '',
+          !formData.attendance || !showMealField
+            ? ''
+            : splitActive && splitSavory > 0 && splitVeg > 0
+              ? 'mixed'
+              : splitActive && splitVeg > 0 && splitSavory === 0
+                ? 'vegetarian'
+                : splitActive && splitSavory > 0 && splitVeg === 0
+                  ? 'savory'
+                  : selectedMealOption?.id || '',
+        ...(splitActive ? { savoryCount: splitSavory, vegetarianCount: splitVeg } : {}),
+        mealNote:
+          !formData.attendance ||
+          !showMealField ||
+          !formData.mealId ||
+          rsvpMealConfig?.noteEnabled === false
+            ? ''
+            : formData.mealNote.trim(),
         invitationType: activeSideKey,
         language,
         message: formData.message.trim(),
@@ -911,6 +1059,82 @@ export default function RSVP() {
                               {errors.mealId && (
                                 <span className={styles.errorText}>{errors.mealId}</span>
                               )}
+
+                              {showAltMealStepper && (
+                                <div className={styles.mealSplitWrap}>
+                                  <label htmlFor="altMealCount" className={styles.mealSplitPrompt}>
+                                    {altMealPromptNodes}
+                                  </label>
+                                  <div className={styles.mealSplitControls}>
+                                    <button
+                                      type="button"
+                                      className={styles.mealSplitStepBtn}
+                                      disabled={isSubmitting || clampedAltMealCount <= 0}
+                                      aria-label="Giảm số lượng"
+                                      onClick={() => handleAdjustAltMealCount(clampedAltMealCount - 1)}
+                                    >
+                                      −
+                                    </button>
+                                    <input
+                                      id="altMealCount"
+                                      name="altMealCount"
+                                      type="number"
+                                      inputMode="numeric"
+                                      min={0}
+                                      max={parsedGuestCount}
+                                      value={clampedAltMealCount}
+                                      disabled={isSubmitting}
+                                      className={styles.mealSplitInput}
+                                      onChange={(e) => {
+                                        const val =
+                                          e.target.value === '' ? 0 : parseInt(e.target.value, 10);
+                                        handleAdjustAltMealCount(val);
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      className={styles.mealSplitStepBtn}
+                                      disabled={isSubmitting || clampedAltMealCount >= parsedGuestCount}
+                                      aria-label="Tăng số lượng"
+                                      onClick={() => handleAdjustAltMealCount(clampedAltMealCount + 1)}
+                                    >
+                                      +
+                                    </button>
+                                  </div>
+                                  {clampedAltMealCount > 0 && (
+                                    <p className={styles.mealSplitPreview}>
+                                      {isSelectedMealVeg
+                                        ? `${parsedGuestCount - clampedAltMealCount} ${t.rsvp.mealSplitVegUnit || 'món chay'} · ${clampedAltMealCount} ${t.rsvp.mealSplitSavoryUnit || 'món mặn'}`
+                                        : `${parsedGuestCount - clampedAltMealCount} ${t.rsvp.mealSplitSavoryUnit || 'món mặn'} · ${clampedAltMealCount} ${t.rsvp.mealSplitVegUnit || 'món chay'}`}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {formData.mealId && rsvpMealConfig?.noteEnabled !== false && (
+                                <div className={styles.mealNoteWrap}>
+                                  <label htmlFor="mealNote" className={styles.mealNoteLabel}>
+                                    {rsvpMealConfig?.noteLabel ||
+                                      t.rsvp.mealNoteLabel ||
+                                      'Ghi chú phần đồ ăn (không bắt buộc)'}
+                                  </label>
+                                  <textarea
+                                    id="mealNote"
+                                    name="mealNote"
+                                    rows={2}
+                                    value={formData.mealNote}
+                                    onChange={handleChange}
+                                    maxLength={300}
+                                    placeholder={
+                                      rsvpMealConfig?.notePlaceholder ||
+                                      t.rsvp.mealNotePlaceholder ||
+                                      'VD: Đi 3 người có 1 người ăn chay, dị ứng món...'
+                                    }
+                                    className={styles.mealNoteInput}
+                                    disabled={isSubmitting}
+                                  />
+                                </div>
+                              )}
                             </div>
                           )}
 
@@ -1044,6 +1268,12 @@ export default function RSVP() {
                           <div>
                             <strong>{t.rsvp.mealSummary || 'Phần đồ ăn:'}</strong>{' '}
                             {formatSavedMealLabel(confirmedGuest)}
+                          </div>
+                        )}
+                        {confirmedGuest?.attendance !== false && confirmedGuest?.mealNote && (
+                          <div>
+                            <strong>{t.rsvp.mealNoteSummary || 'Ghi chú phần ăn:'}</strong>{' '}
+                            {confirmedGuest.mealNote}
                           </div>
                         )}
                         {confirmedGuest?.message && (

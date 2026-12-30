@@ -26,6 +26,7 @@ const {
   toConfirmation,
   undoPersonalizedRsvp,
   updatePersonalizedRsvp,
+  updateRsvpMealAllocation,
 } = require('../lib/rsvpStore');
 
 const allowedMethods = 'GET, POST, PUT, DELETE, OPTIONS';
@@ -355,6 +356,26 @@ exports.handler = async function (event) {
       });
     }
 
+    if (
+      (method === 'POST' && path === '/meal') ||
+      (method === 'PUT' && /^\/[^/]+\/meal$/.test(path))
+    ) {
+      let body = {};
+      try {
+        body = parseJsonBody(event) || {};
+      } catch {
+        return failure(400, 'Invalid JSON request body.');
+      }
+      const targetId =
+        path === '/meal'
+          ? String(body.id || '').trim()
+          : decodePathParam(path.slice(1, -5));
+      if (!targetId) return failure(400, 'Invalid RSVP ID.');
+      const updated = await updateRsvpMealAllocation(targetId, body);
+      if (!updated) return failure(404, 'Không tìm thấy xác nhận tham dự.');
+      return send(200, { success: true, rsvp: updated, persistent: true });
+    }
+
     if (method === 'DELETE' || (method === 'POST' && path === '/delete')) {
       if (adminSession.role !== 'super_admin') {
         return failure(403, 'Chỉ Admin cấp cao mới có quyền xóa lời chúc & xác nhận tham dự.');
@@ -392,6 +413,7 @@ exports.handler = async function (event) {
     return failure(404, 'RSVP endpoint not found.');
   } catch (error) {
     if (error.code === 'INVALID_RSVP_INVITE_ID') return failure(400, 'Invalid invitation ID.');
+    if (error.code === 'INVALID_MEAL_COUNT') return failure(400, error.message || 'Số phần ăn không hợp lệ.');
     if (error.code === 'RSVP_INVITATION_NOT_FOUND') return failure(404, 'Invitation not found.');
     console.error('RSVP operation failed:', error.code || error.name);
     return failure(503, 'Unable to process RSVP request right now. Please try again.');
