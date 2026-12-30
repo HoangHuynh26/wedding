@@ -636,18 +636,20 @@ export const translations = {
       guestCountUnitSingular: 'người',
       guestCountSummary: 'Số người tham dự:',
       validationGuestCountRequired: 'Vui lòng chọn số người tham dự',
-      mealLabel: 'Phần đồ ăn *',
+      mealLabel: 'Phần đồ ăn',
       mealPlaceholder: '-- Chọn phần đồ ăn --',
+      mealVegCheckboxGroup: 'Quý khách có ai ăn chay không?',
+      mealVegCheckboxSingle: 'Bạn có ăn chay không?',
       mealSummary: 'Phần đồ ăn:',
       mealNoteLabel: 'Ghi chú phần đồ ăn (không bắt buộc)',
       mealNotePlaceholder: 'VD: Dị ứng hải sản, không ăn cay...',
       mealNoteSummary: 'Ghi chú phần ăn:',
       mealAskVegPrompt:
-        'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:',
+        'Trong tổng số {count} người tham dự, có bao nhiêu người dùng món chay ạ? Xin vui lòng chọn số lượng bên dưới:',
       mealAskSavoryPrompt:
         'Trong tổng số {count} người tham dự, có ai dùng món mặn không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:',
-      mealSplitSavoryUnit: 'món mặn',
-      mealSplitVegUnit: 'món chay',
+      mealSplitSavoryUnit: 'phần mặn',
+      mealSplitVegUnit: 'phần chay',
       validationMealRequired: 'Vui lòng chọn phần đồ ăn',
       messageLabel: 'Gửi lời chúc mừng đến cặp đôi',
       messagePlaceholder: 'Gửi lời chúc mừng...',
@@ -1002,14 +1004,16 @@ export const translations = {
       guestCountUnitSingular: 'guest',
       guestCountSummary: 'Guests attending:',
       validationGuestCountRequired: 'Please select the number of guests',
-      mealLabel: 'Meal Preference *',
+      mealLabel: 'Meal Preference',
       mealPlaceholder: '-- Select meal preference --',
+      mealVegCheckboxGroup: 'Is anyone in your group vegetarian?',
+      mealVegCheckboxSingle: 'Are you vegetarian?',
       mealSummary: 'Meal preference:',
       mealNoteLabel: 'Meal note (optional)',
       mealNotePlaceholder: 'e.g., Food allergies, dietary notes...',
       mealNoteSummary: 'Meal note:',
       mealAskVegPrompt:
-        'Among your {count} guests, would anyone prefer a vegetarian meal? If yes, please select the number below:',
+        'Among your {count} guests, how many would prefer a vegetarian meal? Please select the number below:',
       mealAskSavoryPrompt:
         'Among your {count} guests, would anyone prefer a savory meal? If yes, please select the number below:',
       mealSplitSavoryUnit: 'savory',
@@ -1368,18 +1372,20 @@ export const translations = {
       guestCountUnitSingular: '位',
       guestCountSummary: '出席人数：',
       validationGuestCountRequired: '请选择出席人数',
-      mealLabel: '用餐选择 *',
+      mealLabel: '用餐选择',
       mealPlaceholder: '-- 请选择用餐偏好 --',
+      mealVegCheckboxGroup: '同行宾客中有人吃素吗？',
+      mealVegCheckboxSingle: '您吃素吗？',
       mealSummary: '用餐选择：',
       mealNoteLabel: '用餐备注（选填）',
       mealNotePlaceholder: '例如：海鲜过敏、忌口说明…',
       mealNoteSummary: '用餐备注：',
       mealAskVegPrompt:
-        '在您同行的 {count} 位宾客中，是否有需要素食的宾客？如有，请在下方选择人数：',
+        '在您同行的 {count} 位宾客中，有几位需要素食？请在下方选择人数：',
       mealAskSavoryPrompt:
         '在您同行的 {count} 位宾客中，是否有需要荤食的宾客？如有，请在下方选择人数：',
-      mealSplitSavoryUnit: '位荤食',
-      mealSplitVegUnit: '位素食',
+      mealSplitSavoryUnit: '份荤食',
+      mealSplitVegUnit: '份素食',
       validationMealRequired: '请选择用餐偏好',
       messageLabel: '送给新人的祝福寄语',
       messagePlaceholder: '请写下您送给新人的新婚祝福…',
@@ -1839,7 +1845,7 @@ export function LanguageProvider({ children }) {
         typeof sideCfg.rsvpMealLabel === 'string' &&
         sideCfg.rsvpMealLabel.trim()) ||
       t.rsvp.mealLabel ||
-      'Phần đồ ăn *';
+      'Phần đồ ăn';
     const placeholder =
       (typeof sideLoc.rsvpMealPlaceholder === 'string' && sideLoc.rsvpMealPlaceholder.trim()) ||
       (language === 'vi' &&
@@ -1863,13 +1869,29 @@ export function LanguageProvider({ children }) {
         sideCfg.rsvpMealNotePlaceholder.trim()) ||
       t.rsvp.mealNotePlaceholder ||
       'VD: Dị ứng hải sản, không ăn cay...';
+    const vegCheckboxGroup =
+      (typeof sideLoc.rsvpMealVegCheckboxGroup === 'string' &&
+        sideLoc.rsvpMealVegCheckboxGroup.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealVegCheckboxGroup === 'string' &&
+        sideCfg.rsvpMealVegCheckboxGroup.trim()) ||
+      t.rsvp.mealVegCheckboxGroup ||
+      'Quý khách có ai ăn chay không?';
+    const vegCheckboxSingle =
+      (typeof sideLoc.rsvpMealVegCheckboxSingle === 'string' &&
+        sideLoc.rsvpMealVegCheckboxSingle.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealVegCheckboxSingle === 'string' &&
+        sideCfg.rsvpMealVegCheckboxSingle.trim()) ||
+      t.rsvp.mealVegCheckboxSingle ||
+      'Bạn có ăn chay không?';
     const askVegPrompt =
       (typeof sideLoc.rsvpMealAskVegPrompt === 'string' && sideLoc.rsvpMealAskVegPrompt.trim()) ||
       (language === 'vi' &&
         typeof sideCfg.rsvpMealAskVegPrompt === 'string' &&
         sideCfg.rsvpMealAskVegPrompt.trim()) ||
       t.rsvp.mealAskVegPrompt ||
-      'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:';
+      'Trong tổng số {count} người tham dự, có bao nhiêu người dùng món chay ạ? Xin vui lòng chọn số lượng bên dưới:';
     const askSavoryPrompt =
       (typeof sideLoc.rsvpMealAskSavoryPrompt === 'string' &&
         sideLoc.rsvpMealAskSavoryPrompt.trim()) ||
@@ -1883,6 +1905,8 @@ export function LanguageProvider({ children }) {
       noteEnabled,
       label,
       placeholder,
+      vegCheckboxGroup,
+      vegCheckboxSingle,
       noteLabel,
       notePlaceholder,
       askVegPrompt,
