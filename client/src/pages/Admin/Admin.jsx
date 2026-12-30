@@ -4905,7 +4905,7 @@ export default function Admin() {
                       Tùy chỉnh mục &ldquo;Phần đồ ăn (Mặn / Chay)&rdquo; ({sidePreviewLang.toUpperCase()})
                     </h4>
                     <p className={styles.rsvpOptionsHint}>
-                      Bắt buộc khách chọn phần ăn trước khi xác nhận (không chọn sẵn mặc định). Có thể sửa tiêu đề, dòng gợi ý và nội dung từng lựa chọn riêng cho{' '}
+                      Không bắt buộc chọn — nếu khách để trống khi xác nhận sẽ tự động tính là Món mặn. Có thể sửa tiêu đề, dòng gợi ý và nội dung từng lựa chọn riêng cho{' '}
                       {isGroom ? 'Thiệp Chú rể' : 'Thiệp Cô dâu'}.
                     </p>
                   </div>
@@ -4928,7 +4928,7 @@ export default function Admin() {
                 {draft?.[sideKey]?.rsvpMealEnabled !== false && (
                   <>
                     <div className={styles.fieldGrid2} style={{ marginTop: 10 }}>
-                      <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                      <div className={styles.fieldGroup} style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                         <label>
                           Tiêu đề mục ({sidePreviewLang.toUpperCase()})
                         </label>
@@ -4937,10 +4937,10 @@ export default function Admin() {
                           className={styles.textInput}
                           placeholder={
                             sidePreviewLang === 'en'
-                              ? 'Meal Preference *'
+                              ? 'Meal Preference'
                               : sidePreviewLang === 'zh'
-                                ? '用餐选择 *'
-                                : 'Phần đồ ăn *'
+                                ? '用餐选择'
+                                : 'Phần đồ ăn'
                           }
                           value={sideObj.rsvpMealLabel || ''}
                           onChange={(e) =>
@@ -4950,72 +4950,72 @@ export default function Admin() {
                       </div>
                       <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
                         <label>
-                          Dòng gợi ý trong ô chọn ({sidePreviewLang.toUpperCase()})
+                          Chữ cạnh ô tích (nhiều người / mặc định) ({sidePreviewLang.toUpperCase()})
                         </label>
                         <input
                           type="text"
                           className={styles.textInput}
                           placeholder={
                             sidePreviewLang === 'en'
-                              ? '-- Select meal preference --'
+                              ? 'Is anyone in your group vegetarian?'
                               : sidePreviewLang === 'zh'
-                                ? '-- 请选择用餐偏好 --'
-                                : '-- Chọn phần đồ ăn --'
+                                ? '同行宾客中有人吃素吗？'
+                                : 'Quý khách có ai ăn chay không?'
                           }
-                          value={sideObj.rsvpMealPlaceholder || ''}
+                          value={sideObj.rsvpMealVegCheckboxGroup || ''}
                           onChange={(e) =>
-                            updateSideField(sideKey, 'rsvpMealPlaceholder', e.target.value)
+                            updateSideField(sideKey, 'rsvpMealVegCheckboxGroup', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                        <label>
+                          Chữ cạnh ô tích khi chọn 1 người ({sidePreviewLang.toUpperCase()})
+                        </label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder={
+                            sidePreviewLang === 'en'
+                              ? 'Are you vegetarian?'
+                              : sidePreviewLang === 'zh'
+                                ? '您吃素吗？'
+                                : 'Bạn có ăn chay không?'
+                          }
+                          value={sideObj.rsvpMealVegCheckboxSingle || ''}
+                          onChange={(e) =>
+                            updateSideField(sideKey, 'rsvpMealVegCheckboxSingle', e.target.value)
                           }
                         />
                       </div>
                     </div>
 
-                    {/* Custom prompts for the group meal-split question (>= 2 guests) */}
+                    {/* Custom prompt for the group vegetarian quantity stepper (>= 2 guests) */}
                     <div
                       className={styles.fieldGrid2}
                       style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #e2e8f0' }}
                     >
                       <div className={styles.fieldGroup} style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                         <label>
-                          Câu hỏi khi chọn Món mặn — hỏi số người ăn chay ({sidePreviewLang.toUpperCase()})
+                          Câu hỏi chọn số lượng người ăn chay (từ 2 người trở lên) ({sidePreviewLang.toUpperCase()})
                         </label>
                         <input
                           type="text"
                           className={styles.textInput}
                           placeholder={
                             sidePreviewLang === 'en'
-                              ? 'Among your {count} guests, would anyone prefer a vegetarian meal? If yes, please select the number below:'
+                              ? 'Among your {count} guests, how many would prefer a vegetarian meal? Please select the number below:'
                               : sidePreviewLang === 'zh'
-                                ? '在您同行的 {count} 位宾客中，是否有需要素食的宾客？如有，请在下方选择人数：'
-                                : 'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:'
+                                ? '在您同行的 {count} 位宾客中，有几位需要素食？请在下方选择人数：'
+                                : 'Trong tổng số {count} người tham dự, có bao nhiêu người dùng món chay ạ? Xin vui lòng chọn số lượng bên dưới:'
                           }
                           value={sideObj.rsvpMealAskVegPrompt || ''}
                           onChange={(e) =>
                             updateSideField(sideKey, 'rsvpMealAskVegPrompt', e.target.value)
                           }
                         />
-                      </div>
-                      <div className={styles.fieldGroup} style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
-                        <label>
-                          Câu hỏi khi chọn Món chay — hỏi số người ăn mặn ({sidePreviewLang.toUpperCase()})
-                        </label>
-                        <input
-                          type="text"
-                          className={styles.textInput}
-                          placeholder={
-                            sidePreviewLang === 'en'
-                              ? 'Among your {count} guests, would anyone prefer a savory meal? If yes, please select the number below:'
-                              : sidePreviewLang === 'zh'
-                                ? '在您同行的 {count} 位宾客中，是否有需要荤食的宾客？如有，请在下方选择人数：'
-                                : 'Trong tổng số {count} người tham dự, có ai dùng món mặn không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:'
-                          }
-                          value={sideObj.rsvpMealAskSavoryPrompt || ''}
-                          onChange={(e) =>
-                            updateSideField(sideKey, 'rsvpMealAskSavoryPrompt', e.target.value)
-                          }
-                        />
                         <span className={styles.rsvpOptionsHint} style={{ display: 'block', marginTop: 4 }}>
-                          Dùng <code>{'{count}'}</code> tại vị trí muốn tự động hiển thị tổng số người khách đã chọn (chỉ hiện khi khách chọn từ 2 người trở lên).
+                          Dùng <code>{'{count}'}</code> để tự điền tổng số người khách đã chọn (chỉ hiện khi khách tích ô ăn chay và chọn từ 2 người trở lên).
                         </span>
                       </div>
                     </div>

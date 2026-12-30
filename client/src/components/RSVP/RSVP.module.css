@@ -402,6 +402,15 @@
   animation: mealNoteReveal 0.22s ease-out;
 }
 
+.mealFieldReveal {
+  animation: mealNoteReveal 0.24s ease-out;
+}
+
+.mealCheckboxBtn {
+  width: 100%;
+  margin-top: 0.1rem;
+}
+
 .mealSplitWrap {
   margin-top: 0.72rem;
   padding: 0.7rem 0.8rem;
