@@ -639,6 +639,15 @@ export const translations = {
       mealLabel: 'Phần đồ ăn *',
       mealPlaceholder: '-- Chọn phần đồ ăn --',
       mealSummary: 'Phần đồ ăn:',
+      mealNoteLabel: 'Ghi chú phần đồ ăn (không bắt buộc)',
+      mealNotePlaceholder: 'VD: Dị ứng hải sản, không ăn cay...',
+      mealNoteSummary: 'Ghi chú phần ăn:',
+      mealAskVegPrompt:
+        'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:',
+      mealAskSavoryPrompt:
+        'Trong tổng số {count} người tham dự, có ai dùng món mặn không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:',
+      mealSplitSavoryUnit: 'món mặn',
+      mealSplitVegUnit: 'món chay',
       validationMealRequired: 'Vui lòng chọn phần đồ ăn',
       messageLabel: 'Gửi lời chúc mừng đến cặp đôi',
       messagePlaceholder: 'Gửi lời chúc mừng...',
@@ -996,6 +1005,15 @@ export const translations = {
       mealLabel: 'Meal Preference *',
       mealPlaceholder: '-- Select meal preference --',
       mealSummary: 'Meal preference:',
+      mealNoteLabel: 'Meal note (optional)',
+      mealNotePlaceholder: 'e.g., Food allergies, dietary notes...',
+      mealNoteSummary: 'Meal note:',
+      mealAskVegPrompt:
+        'Among your {count} guests, would anyone prefer a vegetarian meal? If yes, please select the number below:',
+      mealAskSavoryPrompt:
+        'Among your {count} guests, would anyone prefer a savory meal? If yes, please select the number below:',
+      mealSplitSavoryUnit: 'savory',
+      mealSplitVegUnit: 'vegetarian',
       validationMealRequired: 'Please select your meal preference',
       messageLabel: 'Wedding Wish / Message for the Couple',
       messagePlaceholder: 'Write your wedding wishes here...',
@@ -1353,6 +1371,15 @@ export const translations = {
       mealLabel: '用餐选择 *',
       mealPlaceholder: '-- 请选择用餐偏好 --',
       mealSummary: '用餐选择：',
+      mealNoteLabel: '用餐备注（选填）',
+      mealNotePlaceholder: '例如：海鲜过敏、忌口说明…',
+      mealNoteSummary: '用餐备注：',
+      mealAskVegPrompt:
+        '在您同行的 {count} 位宾客中，是否有需要素食的宾客？如有，请在下方选择人数：',
+      mealAskSavoryPrompt:
+        '在您同行的 {count} 位宾客中，是否有需要荤食的宾客？如有，请在下方选择人数：',
+      mealSplitSavoryUnit: '位荤食',
+      mealSplitVegUnit: '位素食',
       validationMealRequired: '请选择用餐偏好',
       messageLabel: '送给新人的祝福寄语',
       messagePlaceholder: '请写下您送给新人的新婚祝福…',
@@ -1820,7 +1847,48 @@ export function LanguageProvider({ children }) {
         sideCfg.rsvpMealPlaceholder.trim()) ||
       t.rsvp.mealPlaceholder ||
       '-- Chọn phần đồ ăn --';
-    return { enabled, label, placeholder, options };
+    const noteEnabled = sideCfg.rsvpMealNoteEnabled !== false;
+    const noteLabel =
+      (typeof sideLoc.rsvpMealNoteLabel === 'string' && sideLoc.rsvpMealNoteLabel.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealNoteLabel === 'string' &&
+        sideCfg.rsvpMealNoteLabel.trim()) ||
+      t.rsvp.mealNoteLabel ||
+      'Ghi chú phần đồ ăn (không bắt buộc)';
+    const notePlaceholder =
+      (typeof sideLoc.rsvpMealNotePlaceholder === 'string' &&
+        sideLoc.rsvpMealNotePlaceholder.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealNotePlaceholder === 'string' &&
+        sideCfg.rsvpMealNotePlaceholder.trim()) ||
+      t.rsvp.mealNotePlaceholder ||
+      'VD: Dị ứng hải sản, không ăn cay...';
+    const askVegPrompt =
+      (typeof sideLoc.rsvpMealAskVegPrompt === 'string' && sideLoc.rsvpMealAskVegPrompt.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealAskVegPrompt === 'string' &&
+        sideCfg.rsvpMealAskVegPrompt.trim()) ||
+      t.rsvp.mealAskVegPrompt ||
+      'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:';
+    const askSavoryPrompt =
+      (typeof sideLoc.rsvpMealAskSavoryPrompt === 'string' &&
+        sideLoc.rsvpMealAskSavoryPrompt.trim()) ||
+      (language === 'vi' &&
+        typeof sideCfg.rsvpMealAskSavoryPrompt === 'string' &&
+        sideCfg.rsvpMealAskSavoryPrompt.trim()) ||
+      t.rsvp.mealAskSavoryPrompt ||
+      'Trong tổng số {count} người tham dự, có ai dùng món mặn không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:';
+    return {
+      enabled,
+      noteEnabled,
+      label,
+      placeholder,
+      noteLabel,
+      notePlaceholder,
+      askVegPrompt,
+      askSavoryPrompt,
+      options,
+    };
   }, [cms, isGroomSide, language, t]);
 
   const rsvpLockConfig = React.useMemo(() => {

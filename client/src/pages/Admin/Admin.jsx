@@ -80,6 +80,7 @@ import {
   clearCreatedInvitations,
   deleteRsvpConfirmation,
   clearRsvpConfirmations,
+  updateRsvpMealAllocation,
   importRsvpConfirmations,
   retryRsvpDelivery,
   syncCmsSettings,
@@ -3094,7 +3095,7 @@ export default function Admin() {
       if (q) {
         const displaySide = formatRsvpDisplaySide(item);
         const displayMeal = formatRsvpMeal(item, rsvpMealLabelLookup);
-        const hay = `${item.fullName || ''} ${item.side || ''} ${displaySide} ${displayMeal} ${item.message || ''}`.toLowerCase();
+        const hay = `${item.fullName || ''} ${item.side || ''} ${displaySide} ${displayMeal} ${item.mealNote || ''} ${item.message || ''}`.toLowerCase();
         return hay.includes(q);
       }
       return true;
@@ -3105,6 +3106,88 @@ export default function Admin() {
     () => filteredRsvps.filter((r) => r.attendance === false).length,
     [filteredRsvps]
   );
+  const { savoryMealPeople, vegetarianMealPeople } = useMemo(() => {
+    let savory = 0;
+    let vegetarian = 0;
+    for (const r of filteredRsvps) {
+      const counts = resolveRsvpMealCounts(r, rsvpMealLabelLookup);
+      savory += counts.savory;
+      vegetarian += counts.vegetarian;
+    }
+    return { savoryMealPeople: savory, vegetarianMealPeople: vegetarian };
+  }, [filteredRsvps, rsvpMealLabelLookup]);
+
+  // ── Admin Meal Note Viewer & Savory/Vegetarian Split Adjuster Modal ──
+  const [mealEditModal, setMealEditModal] = useState(null);
+  const [mealEditSaving, setMealEditSaving] = useState(false);
+
+  const openMealEditModal = useCallback(
+    (record) => {
+      if (!record || record.attendance === false) return;
+      const counts = resolveRsvpMealCounts(record, rsvpMealLabelLookup);
+      const total = Math.max(1, Number(record.guestCount) || 1);
+      const isUnknown = counts.isUnknown;
+      const initialSavory = isUnknown ? total : counts.savory;
+      const initialVeg = isUnknown ? 0 : counts.vegetarian;
+      setMealEditModal({
+        record,
+        total,
+        isUnknown,
+        savoryCount: initialSavory,
+        vegetarianCount: initialVeg,
+        mealNote: String(record.mealNote || ''),
+      });
+    },
+    [rsvpMealLabelLookup]
+  );
+
+  const adjustMealModalCount = (kind, rawNext) => {
+    setMealEditModal((prev) => {
+      if (!prev) return prev;
+      const total = Math.max(1, prev.total);
+      const clamped = Math.max(0, Math.min(total, Number.isFinite(rawNext) ? Math.trunc(rawNext) : 0));
+      if (kind === 'vegetarian') {
+        return {
+          ...prev,
+          isUnknown: false,
+          vegetarianCount: clamped,
+          savoryCount: Math.max(0, total - clamped),
+        };
+      }
+      return {
+        ...prev,
+        isUnknown: false,
+        savoryCount: clamped,
+        vegetarianCount: Math.max(0, total - clamped),
+      };
+    });
+  };
+
+  const handleSaveMealModal = async (e) => {
+    e.preventDefault();
+    if (!mealEditModal?.record?.id || mealEditSaving) return;
+    setMealEditSaving(true);
+    try {
+      const payload = mealEditModal.isUnknown
+        ? {
+            savoryCount: null,
+            vegetarianCount: null,
+            mealNote: mealEditModal.mealNote,
+          }
+        : {
+            savoryCount: mealEditModal.savoryCount,
+            vegetarianCount: mealEditModal.vegetarianCount,
+            mealNote: mealEditModal.mealNote,
+          };
+      await updateRsvpMealAllocation(mealEditModal.record.id, payload);
+      showToast(`✓ Đã cập nhật phần đồ ăn cho ${mealEditModal.record.fullName}!`);
+      setMealEditModal(null);
+    } catch (err) {
+      showToast(err?.response?.data?.message || err?.message || 'Chưa thể lưu điều chỉnh phần đồ ăn.');
+    } finally {
+      setMealEditSaving(false);
+    }
+  };
   const totalRsvpPages = Math.max(1, Math.ceil(filteredRsvps.length / rsvpPageSize));
   const safeRsvpPage = Math.min(rsvpPage, totalRsvpPages);
   const pagedRsvps = useMemo(() => {
@@ -3189,6 +3272,7 @@ export default function Admin() {
         'rsvpGuestCountEnabled',
         'rsvpGuestCountMax',
         'rsvpMealEnabled',
+        'rsvpMealNoteEnabled',
         'rsvpLockAt',
         'rsvpLockMode',
       ]),
@@ -4885,6 +4969,123 @@ export default function Admin() {
                         />
                       </div>
                     </div>
+
+                    {/* Custom prompts for the group meal-split question (>= 2 guests) */}
+                    <div
+                      className={styles.fieldGrid2}
+                      style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #e2e8f0' }}
+                    >
+                      <div className={styles.fieldGroup} style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                        <label>
+                          Câu hỏi khi chọn Món mặn — hỏi số người ăn chay ({sidePreviewLang.toUpperCase()})
+                        </label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder={
+                            sidePreviewLang === 'en'
+                              ? 'Among your {count} guests, would anyone prefer a vegetarian meal? If yes, please select the number below:'
+                              : sidePreviewLang === 'zh'
+                                ? '在您同行的 {count} 位宾客中，是否有需要素食的宾客？如有，请在下方选择人数：'
+                                : 'Trong tổng số {count} người tham dự, có ai dùng món chay không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:'
+                          }
+                          value={sideObj.rsvpMealAskVegPrompt || ''}
+                          onChange={(e) =>
+                            updateSideField(sideKey, 'rsvpMealAskVegPrompt', e.target.value)
+                          }
+                        />
+                      </div>
+                      <div className={styles.fieldGroup} style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                        <label>
+                          Câu hỏi khi chọn Món chay — hỏi số người ăn mặn ({sidePreviewLang.toUpperCase()})
+                        </label>
+                        <input
+                          type="text"
+                          className={styles.textInput}
+                          placeholder={
+                            sidePreviewLang === 'en'
+                              ? 'Among your {count} guests, would anyone prefer a savory meal? If yes, please select the number below:'
+                              : sidePreviewLang === 'zh'
+                                ? '在您同行的 {count} 位宾客中，是否有需要荤食的宾客？如有，请在下方选择人数：'
+                                : 'Trong tổng số {count} người tham dự, có ai dùng món mặn không ạ? Nếu có, xin vui lòng chọn số lượng bên dưới:'
+                          }
+                          value={sideObj.rsvpMealAskSavoryPrompt || ''}
+                          onChange={(e) =>
+                            updateSideField(sideKey, 'rsvpMealAskSavoryPrompt', e.target.value)
+                          }
+                        />
+                        <span className={styles.rsvpOptionsHint} style={{ display: 'block', marginTop: 4 }}>
+                          Dùng <code>{'{count}'}</code> tại vị trí muốn tự động hiển thị tổng số người khách đã chọn (chỉ hiện khi khách chọn từ 2 người trở lên).
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Toggle & customize optional Meal Note textarea */}
+                    <div
+                      className={styles.rsvpOptionsHeader}
+                      style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #e2e8f0' }}
+                    >
+                      <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#334155' }}>
+                        Ô ghi chú phần đồ ăn sau khi chọn ({sidePreviewLang.toUpperCase()})
+                      </span>
+                      <label className={styles.rsvpOptionCheckLabel}>
+                        <input
+                          type="checkbox"
+                          checked={draft?.[sideKey]?.rsvpMealNoteEnabled !== false}
+                          onChange={(e) =>
+                            updateSideField(sideKey, 'rsvpMealNoteEnabled', e.target.checked)
+                          }
+                        />
+                        <span>
+                          {draft?.[sideKey]?.rsvpMealNoteEnabled !== false ? 'Hiện ô ghi chú' : 'Ẩn ô ghi chú'}
+                        </span>
+                      </label>
+                    </div>
+
+                    {draft?.[sideKey]?.rsvpMealNoteEnabled !== false && (
+                      <div className={styles.fieldGrid2} style={{ marginTop: 8 }}>
+                        <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                          <label>
+                            Tiêu đề ô ghi chú ({sidePreviewLang.toUpperCase()})
+                          </label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            placeholder={
+                              sidePreviewLang === 'en'
+                                ? 'Meal note (optional)'
+                                : sidePreviewLang === 'zh'
+                                  ? '用餐备注（选填）'
+                                  : 'Ghi chú phần đồ ăn (không bắt buộc)'
+                            }
+                            value={sideObj.rsvpMealNoteLabel || ''}
+                            onChange={(e) =>
+                              updateSideField(sideKey, 'rsvpMealNoteLabel', e.target.value)
+                            }
+                          />
+                        </div>
+                        <div className={styles.fieldGroup} style={{ marginBottom: 0 }}>
+                          <label>
+                            Gợi ý ô ghi chú ({sidePreviewLang.toUpperCase()})
+                          </label>
+                          <input
+                            type="text"
+                            className={styles.textInput}
+                            placeholder={
+                              sidePreviewLang === 'en'
+                                ? 'e.g., Food allergies, dietary notes...'
+                                : sidePreviewLang === 'zh'
+                                  ? '例如：海鲜过敏、忌口说明…'
+                                  : 'VD: Dị ứng hải sản, không ăn cay...'
+                            }
+                            value={sideObj.rsvpMealNotePlaceholder || ''}
+                            onChange={(e) =>
+                              updateSideField(sideKey, 'rsvpMealNotePlaceholder', e.target.value)
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     <div
                       className={styles.rsvpOptionsHeader}
@@ -8168,18 +8369,28 @@ export default function Admin() {
               </div>
 
               <div className={styles.panelCard}>
-                <div className={styles.tableHeaderBar}>
-                  <div>
-                    <h3 className={styles.panelTitle} style={{ marginBottom: 2 }}>
+                <div className={`${styles.tableHeaderBar} ${styles.rsvpHeaderBar}`}>
+                  <div className={styles.rsvpHeaderSummary}>
+                    <h3 className={styles.panelTitle} style={{ marginBottom: 4 }}>
                       Danh sách khách xác nhận tham dự ({filteredRsvps.length})
                     </h3>
-                    <p className={styles.panelHint} style={{ color: '#000' }}>
-                      Số khách không tham dự:{' '}
-                      <strong style={{ color: '#dc2626' }}>{declinedRsvpCount}</strong>
-                    </p>
+                    <div className={styles.rsvpMealSummaryStack}>
+                      <p className={styles.panelHint} style={{ color: '#000', margin: 0 }}>
+                        Số khách không tham dự:{' '}
+                        <strong style={{ color: '#dc2626' }}>{declinedRsvpCount} người</strong>
+                      </p>
+                      <p className={styles.panelHint} style={{ color: '#000', margin: 0 }}>
+                        Số người chọn món mặn:{' '}
+                        <strong style={{ color: '#1d4ed8' }}>{savoryMealPeople} người</strong>
+                      </p>
+                      <p className={styles.panelHint} style={{ color: '#000', margin: 0 }}>
+                        Số người chọn món chay:{' '}
+                        <strong style={{ color: '#15803d' }}>{vegetarianMealPeople} người</strong>
+                      </p>
+                    </div>
                   </div>
 
-                  <div className={styles.tableHeaderControls}>
+                  <div className={`${styles.tableHeaderControls} ${styles.rsvpHeaderControls}`}>
                     <div className={styles.segmentedTabs}>
                       <button
                         type="button"
@@ -8273,6 +8484,7 @@ export default function Admin() {
                             'Khách của',
                             'Số người tham dự',
                             'Phần đồ ăn',
+                            'Ghi chú phần ăn',
                             'Trạng thái',
                             'Lời chúc',
                             'Thời gian xác nhận',
@@ -8286,6 +8498,7 @@ export default function Admin() {
                             formatRsvpDisplaySide(r),
                             formatRsvpCount(r),
                             formatRsvpMeal(r, rsvpMealLabelLookup),
+                            r.attendance === false ? '' : (r.mealNote || ''),
                             r.attendance === false ? 'Không tham dự' : 'Xác nhận tham dự',
                             r.message,
                             formatAdminDateTime(r),
@@ -8314,8 +8527,18 @@ export default function Admin() {
                     {isSuperAdmin && filteredRsvps.length > 0 && (
                       <button
                         type="button"
-                        className={styles.btnGhostDanger}
+                        className={`${styles.btnGhostDanger} ${styles.rsvpClearIconBtn}`}
                         disabled={rsvpAction}
+                        title={
+                          rsvpFilter === 'all' && !rsvpSearch.trim()
+                            ? 'Xoá toàn bộ danh sách xác nhận'
+                            : `Xoá mục đang lọc (${filteredRsvps.length})`
+                        }
+                        aria-label={
+                          rsvpFilter === 'all' && !rsvpSearch.trim()
+                            ? 'Xoá toàn bộ danh sách xác nhận'
+                            : `Xoá mục đang lọc (${filteredRsvps.length})`
+                        }
                         onClick={() => {
                           const isClearingAll =
                             rsvpFilter === 'all' && rsvpSearch.trim() === '';
@@ -8346,12 +8569,7 @@ export default function Admin() {
                           });
                         }}
                       >
-                        <Trash2 size={14} />
-                        <span>
-                          {rsvpFilter === 'all' && !rsvpSearch.trim()
-                            ? 'Xoá tất cả'
-                            : `Xoá mục lọc (${filteredRsvps.length})`}
-                        </span>
+                        <Trash2 size={15} />
                       </button>
                     )}
                   </div>
@@ -8434,17 +8652,65 @@ export default function Admin() {
                                 <td data-label="Phần đồ ăn" className={styles.rsvpNowrapCol}>
                                   {(() => {
                                     if (r.attendance === false) return '—';
+                                    const counts = resolveRsvpMealCounts(r, rsvpMealLabelLookup);
                                     const mealText = resolveSavedRsvpMealText(r, rsvpMealLabelLookup);
-                                    if (!mealText) {
-                                      return <span className={styles.mealUnknownText}>- chưa biết</span>;
-                                    }
-                                    const isVeg =
-                                      r.mealPreferenceId === 'vegetarian' ||
-                                      /\bchay\b|vegetarian|vegan|素/i.test(mealText);
+                                    const hasNote = Boolean(String(r.mealNote || '').trim());
+                                    const hasUnreadNote = hasNote && !r.mealNoteReviewed;
                                     return (
-                                      <span className={isVeg ? styles.mealVegBadge : styles.mealSavoryBadge}>
-                                        {mealText}
-                                      </span>
+                                      <div className={styles.mealCellWrap}>
+                                        {counts.isSplit ? (
+                                          <span className={styles.mealSplitGroup}>
+                                            <span className={styles.mealSavoryBadge}>
+                                              {counts.savory} Mặn
+                                            </span>
+                                            <span className={styles.mealVegBadge}>
+                                              {counts.vegetarian} Chay
+                                            </span>
+                                          </span>
+                                        ) : counts.isUnknown ? (
+                                          <span className={styles.mealUnknownText}>- chưa biết</span>
+                                        ) : counts.vegetarian > 0 ? (
+                                          <span className={styles.mealVegBadge}>
+                                            {mealText && r.mealPreferenceId !== 'mixed'
+                                              ? mealText
+                                              : 'Món chay'}
+                                          </span>
+                                        ) : (
+                                          <span className={styles.mealSavoryBadge}>
+                                            {mealText && r.mealPreferenceId !== 'mixed'
+                                              ? mealText
+                                              : 'Món mặn'}
+                                          </span>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          className={`${styles.mealAdjustBtn} ${
+                                            hasUnreadNote ? styles.mealAdjustBtnHasNote : ''
+                                          }`}
+                                          title={
+                                            hasNote
+                                              ? `Ghi chú phần ăn: ${r.mealNote} (Bấm để xem & điều chỉnh)`
+                                              : 'Điều chỉnh số phần ăn Mặn / Chay'
+                                          }
+                                          aria-label={
+                                            hasNote
+                                              ? `Xem ghi chú và điều chỉnh phần đồ ăn của ${r.fullName}`
+                                              : `Điều chỉnh phần đồ ăn của ${r.fullName}`
+                                          }
+                                          onClick={() => openMealEditModal(r)}
+                                        >
+                                          <PenLine size={12} />
+                                          {hasUnreadNote && (
+                                            <span
+                                              className={styles.mealNoteCountBadge}
+                                              aria-hidden="true"
+                                            >
+                                              1
+                                            </span>
+                                          )}
+                                        </button>
+                                      </div>
                                     );
                                   })()}
                                 </td>
@@ -8987,6 +9253,221 @@ export default function Admin() {
         />
       )}
 
+      {/* Meal Note Viewer & Savory / Vegetarian Count Adjustment Modal */}
+      {mealEditModal && (
+        <div
+          className={styles.pinModalOverlay}
+          onClick={() => !mealEditSaving && setMealEditModal(null)}
+          role="presentation"
+        >
+          <form
+            className={`${styles.pinModalCard} ${styles.mealModalCard}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-meal-edit-title"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveMealModal}
+          >
+            <div className={styles.pinModalHeader}>
+              <div className={styles.mealModalTitleWrap}>
+                <h3 id="admin-meal-edit-title" className={styles.pinModalTitle} style={{ margin: 0 }}>
+                  Điều chỉnh phần đồ ăn
+                </h3>
+                <p className={styles.mealModalSub}>
+                  <strong>{mealEditModal.record.fullName}</strong> · Tổng{' '}
+                  <strong>{formatRsvpCount(mealEditModal.record)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                className={styles.pinModalCloseBtn}
+                onClick={() => setMealEditModal(null)}
+                disabled={mealEditSaving}
+                aria-label="Đóng hộp thoại"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {mealEditModal.record.mealNote && (
+              <div className={styles.mealNoteCallout}>
+                <div className={styles.mealNoteCalloutHead}>
+                  <Eye size={14} />
+                  <span>Ghi chú từ khách mời:</span>
+                </div>
+                <p className={styles.mealNoteCalloutBody}>{mealEditModal.record.mealNote}</p>
+              </div>
+            )}
+
+            <div className={styles.mealStepperGrid}>
+              <div className={`${styles.mealStepperBox} ${styles.mealStepperSavory}`}>
+                <span className={styles.mealStepperLabel}>Số người ăn mặn</span>
+                <div className={styles.mealStepperControls}>
+                  <button
+                    type="button"
+                    className={styles.mealStepBtn}
+                    disabled={mealEditSaving || (!mealEditModal.isUnknown && mealEditModal.savoryCount <= 0)}
+                    onClick={() =>
+                      adjustMealModalCount(
+                        'savory',
+                        (mealEditModal.isUnknown ? mealEditModal.total : mealEditModal.savoryCount) - 1
+                      )
+                    }
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={mealEditModal.total}
+                    className={styles.mealStepInput}
+                    value={mealEditModal.isUnknown ? '' : mealEditModal.savoryCount}
+                    placeholder="—"
+                    disabled={mealEditSaving}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? 0 : parseInt(e.target.value, 10);
+                      adjustMealModalCount('savory', val);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={styles.mealStepBtn}
+                    disabled={
+                      mealEditSaving ||
+                      (!mealEditModal.isUnknown && mealEditModal.savoryCount >= mealEditModal.total)
+                    }
+                    onClick={() =>
+                      adjustMealModalCount(
+                        'savory',
+                        (mealEditModal.isUnknown ? 0 : mealEditModal.savoryCount) + 1
+                      )
+                    }
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div className={`${styles.mealStepperBox} ${styles.mealStepperVeg}`}>
+                <span className={styles.mealStepperLabel}>Số người ăn chay</span>
+                <div className={styles.mealStepperControls}>
+                  <button
+                    type="button"
+                    className={styles.mealStepBtn}
+                    disabled={
+                      mealEditSaving || (!mealEditModal.isUnknown && mealEditModal.vegetarianCount <= 0)
+                    }
+                    onClick={() =>
+                      adjustMealModalCount(
+                        'vegetarian',
+                        (mealEditModal.isUnknown ? 0 : mealEditModal.vegetarianCount) - 1
+                      )
+                    }
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={mealEditModal.total}
+                    className={styles.mealStepInput}
+                    value={mealEditModal.isUnknown ? '' : mealEditModal.vegetarianCount}
+                    placeholder="—"
+                    disabled={mealEditSaving}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? 0 : parseInt(e.target.value, 10);
+                      adjustMealModalCount('vegetarian', val);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={styles.mealStepBtn}
+                    disabled={
+                      mealEditSaving ||
+                      (!mealEditModal.isUnknown && mealEditModal.vegetarianCount >= mealEditModal.total)
+                    }
+                    onClick={() =>
+                      adjustMealModalCount(
+                        'vegetarian',
+                        (mealEditModal.isUnknown ? 0 : mealEditModal.vegetarianCount) + 1
+                      )
+                    }
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.mealQuickPresets}>
+              <button
+                type="button"
+                className={styles.btnSmallOutline}
+                disabled={mealEditSaving}
+                onClick={() => adjustMealModalCount('savory', mealEditModal.total)}
+              >
+                Tất cả Mặn ({mealEditModal.total})
+              </button>
+              <button
+                type="button"
+                className={styles.btnSmallOutline}
+                disabled={mealEditSaving}
+                onClick={() => adjustMealModalCount('vegetarian', mealEditModal.total)}
+              >
+                Tất cả Chay ({mealEditModal.total})
+              </button>
+              <button
+                type="button"
+                className={styles.btnSmallOutline}
+                disabled={mealEditSaving}
+                onClick={() =>
+                  setMealEditModal((prev) =>
+                    prev ? { ...prev, isUnknown: true, savoryCount: 0, vegetarianCount: 0 } : prev
+                  )
+                }
+              >
+                Đặt - chưa biết
+              </button>
+            </div>
+
+            <div className={styles.fieldGroup} style={{ marginTop: 12, marginBottom: 0 }}>
+              <label htmlFor="admin-meal-note-edit">Ghi chú phần đồ ăn</label>
+              <textarea
+                id="admin-meal-note-edit"
+                rows={3}
+                maxLength={300}
+                className={`${styles.textareaInput} ${styles.mealNoteTextarea}`}
+                placeholder="Ghi chú thêm (VD: 1 người ăn chay, kiêng hải sản...)"
+                value={mealEditModal.mealNote}
+                disabled={mealEditSaving}
+                onChange={(e) =>
+                  setMealEditModal((prev) => (prev ? { ...prev, mealNote: e.target.value } : prev))
+                }
+              />
+            </div>
+
+            <div className={styles.pinModalFooter} style={{ marginTop: 16 }}>
+              <button
+                type="button"
+                className={styles.btnOutline}
+                disabled={mealEditSaving}
+                onClick={() => setMealEditModal(null)}
+              >
+                Huỷ
+              </button>
+              <button
+                type="submit"
+                className={styles.btnPrimary}
+                disabled={mealEditSaving}
+              >
+                <Save size={14} />
+                <span>{mealEditSaving ? 'Đang lưu…' : 'Lưu điều chỉnh'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Admin PIN Confirmation Modal */}
       {pinConfirmDialog && (
         <div
@@ -9099,15 +9580,58 @@ function resolveSavedRsvpMealText(record, mealLookup) {
   if (!record || record.attendance === false) return '';
   const sideKey = record.invitationType === 'groom' ? 'groom' : 'bride';
   const mealId = String(record.mealPreferenceId || '').trim();
-  if (mealId && mealLookup) {
+  if (mealId && mealId !== 'mixed' && mealLookup) {
     const bySide = mealLookup[sideKey]?.get(mealId) || mealLookup.all?.get(mealId);
     if (bySide) return bySide;
   }
   return String(record.mealPreference || '').trim();
 }
 
+function resolveRsvpMealCounts(record, mealLookup) {
+  if (!record || record.attendance === false) {
+    return { savory: 0, vegetarian: 0, total: 0, isSplit: false, isUnknown: false };
+  }
+  const total = Number(record.guestCount) || 1;
+  const hasExplicit =
+    record.savoryCount !== null &&
+    record.savoryCount !== undefined &&
+    record.vegetarianCount !== null &&
+    record.vegetarianCount !== undefined;
+  if (hasExplicit) {
+    const savory = Math.max(0, Number(record.savoryCount) || 0);
+    const vegetarian = Math.max(0, Number(record.vegetarianCount) || 0);
+    return {
+      savory,
+      vegetarian,
+      total,
+      isSplit: savory > 0 && vegetarian > 0,
+      isUnknown: savory === 0 && vegetarian === 0,
+    };
+  }
+  const mealText = resolveSavedRsvpMealText(record, mealLookup);
+  if (!mealText) {
+    return { savory: 0, vegetarian: 0, total, isSplit: false, isUnknown: true };
+  }
+  const isVeg =
+    record.mealPreferenceId === 'vegetarian' ||
+    /\bchay\b|vegetarian|vegan|素/i.test(mealText);
+  return {
+    savory: isVeg ? 0 : total,
+    vegetarian: isVeg ? total : 0,
+    total,
+    isSplit: false,
+    isUnknown: false,
+  };
+}
+
 function formatRsvpMeal(record, mealLookup) {
   if (!record || record.attendance === false) return '—';
+  const counts = resolveRsvpMealCounts(record, mealLookup);
+  if (counts.isSplit) {
+    return `${counts.savory} Mặn, ${counts.vegetarian} Chay`;
+  }
+  if (counts.isUnknown) return '- chưa biết';
   const text = resolveSavedRsvpMealText(record, mealLookup);
-  return text || '- chưa biết';
+  if (counts.vegetarian > 0) return text && record.mealPreferenceId !== 'mixed' ? text : 'Món chay';
+  return text && record.mealPreferenceId !== 'mixed' ? text : 'Món mặn';
 }

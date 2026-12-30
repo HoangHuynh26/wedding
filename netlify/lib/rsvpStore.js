@@ -9,7 +9,7 @@ const {
 const confirmationColumns =
   'id, full_name, side, invitation_type, language, attendance, submitted_at, make_status';
 const extendedConfirmationColumns =
-  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, guest_count_plus, meal_preference, meal_preference_id, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
+  'id, full_name, side, side_id, invitation_type, language, attendance, guest_count, guest_count_plus, meal_preference, meal_preference_id, meal_note, meal_note_reviewed, savory_count, vegetarian_count, message, submitted_at, updated_at, make_status, guest_key, personalized_guest, personalized_inviter';
 const linkedConfirmationColumns = `${extendedConfirmationColumns}, invitation_id`;
 const publicRsvpScope = `(to_jsonb(wedding_rsvps)->>'invitation_id') IS NULL
   AND COALESCE(to_jsonb(wedding_rsvps)->>'guest_key', '') NOT LIKE 'invitation:%'`;
@@ -112,6 +112,38 @@ function normalizeRsvp(body = {}, invitation = null) {
     typeof body.mealPreferenceId === 'string'
       ? body.mealPreferenceId.trim().slice(0, 80)
       : '';
+  const rawMealNote =
+    typeof body.mealNote === 'string'
+      ? body.mealNote.trim().normalize('NFC').slice(0, 300)
+      : '';
+  const hasExplicitSplit =
+    attendance &&
+    body.savoryCount !== null &&
+    body.savoryCount !== undefined &&
+    body.vegetarianCount !== null &&
+    body.vegetarianCount !== undefined &&
+    Number.isInteger(Number(body.savoryCount)) &&
+    Number.isInteger(Number(body.vegetarianCount)) &&
+    Number(body.savoryCount) >= 0 &&
+    Number(body.vegetarianCount) >= 0 &&
+    Number(body.savoryCount) + Number(body.vegetarianCount) > 0 &&
+    Number(body.savoryCount) + Number(body.vegetarianCount) <= 50;
+  const savoryCount = hasExplicitSplit ? Number(body.savoryCount) : null;
+  const vegetarianCount = hasExplicitSplit ? Number(body.vegetarianCount) : null;
+  let mealPreference = attendance ? rawMealPreference : '';
+  let mealPreferenceId = attendance ? rawMealPreferenceId : '';
+  if (hasExplicitSplit) {
+    if (savoryCount > 0 && vegetarianCount > 0) {
+      mealPreferenceId = 'mixed';
+      mealPreference = mealPreference || `${savoryCount} Mặn · ${vegetarianCount} Chay`;
+    } else if (vegetarianCount > 0) {
+      mealPreferenceId = 'vegetarian';
+      mealPreference = mealPreference || 'Món chay';
+    } else if (savoryCount > 0) {
+      mealPreferenceId = 'savory';
+      mealPreference = mealPreference || 'Món mặn';
+    }
+  }
 
   return {
     fullName: typeof body.fullName === 'string' ? body.fullName.trim().normalize('NFC') : '',
@@ -124,8 +156,11 @@ function normalizeRsvp(body = {}, invitation = null) {
     attendance,
     guestCount: attendance ? guestCount : 0,
     guestCountPlus: attendance && guestCount >= 4 && body.guestCountPlus !== false,
-    mealPreference: attendance ? rawMealPreference : '',
-    mealPreferenceId: attendance ? rawMealPreferenceId : '',
+    mealPreference,
+    mealPreferenceId,
+    mealNote: attendance ? rawMealNote : '',
+    savoryCount,
+    vegetarianCount,
     message: typeof body.message === 'string' ? body.message.trim().slice(0, 1000) : '',
     personalizedGuest,
     personalizedInviter,
@@ -148,6 +183,18 @@ function toConfirmation(row) {
     row.attendance === false || typeof row.meal_preference_id !== 'string'
       ? ''
       : row.meal_preference_id.trim();
+  const mealNote =
+    row.attendance === false || typeof row.meal_note !== 'string'
+      ? ''
+      : row.meal_note.trim();
+  const parsedSavory =
+    row.attendance !== false && row.savory_count !== null && row.savory_count !== undefined
+      ? Number(row.savory_count)
+      : null;
+  const parsedVeg =
+    row.attendance !== false && row.vegetarian_count !== null && row.vegetarian_count !== undefined
+      ? Number(row.vegetarian_count)
+      : null;
   return {
     id: row.id,
     fullName: row.full_name,
@@ -161,6 +208,10 @@ function toConfirmation(row) {
     guestCountPlus: row.attendance !== false && (row.guest_count_plus ?? (guestCount >= 4)),
     mealPreference,
     mealPreferenceId,
+    mealNote,
+    mealNoteReviewed: Boolean(row.meal_note_reviewed),
+    savoryCount: Number.isInteger(parsedSavory) && parsedSavory >= 0 ? parsedSavory : null,
+    vegetarianCount: Number.isInteger(parsedVeg) && parsedVeg >= 0 ? parsedVeg : null,
     message: typeof row.message === 'string' ? row.message : '',
     dateFormatted: formatDateTimeICT(submittedAt),
     submittedAt: submittedAt.toISOString(),
@@ -360,6 +411,7 @@ function buildMakePayload({
   language,
   attendance,
   mealPreference,
+  mealNote,
   message,
   submittedAt,
 }) {
@@ -372,6 +424,7 @@ function buildMakePayload({
     language,
     attendance,
     mealPreference: mealPreference || '',
+    mealNote: mealNote || '',
     message,
     dateFormatted: formatDateTimeICT(ts),
     submittedAt: ts.toISOString(),
@@ -403,6 +456,7 @@ async function dispatchToMakeFirst({ id, rsvp, submittedAt }) {
     language: rsvp.language,
     attendance: rsvp.attendance,
     mealPreference: rsvp.mealPreference,
+    mealNote: rsvp.mealNote,
     message: rsvp.message,
     submittedAt,
   });
@@ -461,9 +515,9 @@ async function insertRsvpAfterMake(
            updated_at, request_fingerprint, make_status, message, make_attempts,
            next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
            guest_key, personalized_guest, personalized_inviter, invitation_id, guest_count_plus,
-           meal_preference, meal_preference_id
+           meal_preference, meal_preference_id, meal_note, savory_count, vegetarian_count
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
          ON CONFLICT (id) DO NOTHING
          RETURNING ${linkedConfirmationColumns}`,
         [
@@ -491,6 +545,9 @@ async function insertRsvpAfterMake(
           rsvp.guestCountPlus,
           rsvp.mealPreference || null,
           rsvp.mealPreferenceId || null,
+          rsvp.mealNote || '',
+          rsvp.savoryCount,
+          rsvp.vegetarianCount,
         ]
       );
       return result.rows[0];
@@ -502,9 +559,9 @@ async function insertRsvpAfterMake(
          updated_at, request_fingerprint, make_status, message, make_attempts,
          next_make_attempt_at, make_delivered_at, make_first_attempted_at, make_http_status,
          guest_key, personalized_guest, personalized_inviter, guest_count_plus,
-         meal_preference, meal_preference_id
+         meal_preference, meal_preference_id, meal_note, savory_count, vegetarian_count
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '', $18, $19, $20)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, $17, NULL, '', '', $18, $19, $20, $21, $22, $23)
        ON CONFLICT (id) DO NOTHING
        RETURNING ${extendedConfirmationColumns}`,
       [
@@ -528,6 +585,9 @@ async function insertRsvpAfterMake(
         rsvp.guestCountPlus,
         rsvp.mealPreference || null,
         rsvp.mealPreferenceId || null,
+        rsvp.mealNote || '',
+        rsvp.savoryCount,
+        rsvp.vegetarianCount,
       ]
     );
     return result.rows[0];
@@ -574,7 +634,7 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
       : existingRow.make_status;
 
   const linked = Boolean(rsvp.invitationId);
-  const scope = linked ? 'invitation_id = $16 AND invitation_type = $17' : publicRsvpScope;
+  const scope = linked ? 'invitation_id = $19 AND invitation_type = $20' : publicRsvpScope;
   const updated = await db.query(
     `UPDATE wedding_rsvps
      SET full_name = $2,
@@ -586,6 +646,10 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
          guest_count_plus = $13,
          meal_preference = $14,
          meal_preference_id = $15,
+         meal_note = $16,
+         meal_note_reviewed = CASE WHEN $16 <> '' AND $16 IS DISTINCT FROM meal_note THEN FALSE ELSE meal_note_reviewed END,
+         savory_count = $17,
+         vegetarian_count = $18,
          message = $8,
          personalized_guest = CASE WHEN $9 <> '' THEN $9 ELSE personalized_guest END,
          personalized_inviter = $10,
@@ -610,6 +674,9 @@ async function updateExistingPersonalizedRow(existingRow, rsvp, fingerprint, db 
       rsvp.guestCountPlus,
       rsvp.mealPreference || null,
       rsvp.mealPreferenceId || null,
+      rsvp.mealNote || '',
+      rsvp.savoryCount,
+      rsvp.vegetarianCount,
       ...(linked ? [rsvp.invitationId, rsvp.invitationType] : []),
     ]
   );
@@ -630,6 +697,10 @@ function rsvpFingerprint(rsvp) {
         ...(rsvp.guestCount >= 4 && !rsvp.guestCountPlus ? { guestCountPlus: false } : {}),
         ...(rsvp.mealPreference
           ? { mealPreference: rsvp.mealPreference, mealPreferenceId: rsvp.mealPreferenceId || '' }
+          : {}),
+        ...(rsvp.mealNote ? { mealNote: rsvp.mealNote } : {}),
+        ...(rsvp.savoryCount !== null || rsvp.vegetarianCount !== null
+          ? { savoryCount: rsvp.savoryCount, vegetarianCount: rsvp.vegetarianCount }
           : {}),
         message: rsvp.message,
         personalizedGuest: rsvp.personalizedGuest || '',
@@ -1042,7 +1113,8 @@ async function listRsvps(invitationType) {
   try {
     const { rows } = await query(
       `SELECT ${confirmationColumns}, side_id, guest_count, guest_count_plus,
-        meal_preference, meal_preference_id, updated_at, message,
+        meal_preference, meal_preference_id, meal_note, meal_note_reviewed, savory_count, vegetarian_count,
+        updated_at, message,
         to_jsonb(wedding_rsvps)->>'invitation_id' AS invitation_id FROM wedding_rsvps
         WHERE ($1::text IS NULL OR invitation_type = $1)
         ORDER BY submitted_at DESC, id`,
@@ -1061,6 +1133,68 @@ async function listRsvps(invitationType) {
     }
     throw err;
   }
+}
+
+async function updateRsvpMealAllocation(id, payload = {}) {
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return null;
+
+  const isResetUnknown = payload.savoryCount === null && payload.vegetarianCount === null;
+  let nextSavory = null;
+  let nextVeg = null;
+  let nextPref = null;
+  let nextPrefId = null;
+
+  if (!isResetUnknown) {
+    const s = Number(payload.savoryCount);
+    const v = Number(payload.vegetarianCount);
+    if (!Number.isInteger(s) || s < 0 || s > 50 || !Number.isInteger(v) || v < 0 || v > 50) {
+      throw Object.assign(new Error('Số phần ăn không hợp lệ.'), { code: 'INVALID_MEAL_COUNT' });
+    }
+    nextSavory = s;
+    nextVeg = v;
+    const customLabel =
+      typeof payload.mealPreference === 'string'
+        ? payload.mealPreference.trim().normalize('NFC').slice(0, 120)
+        : '';
+    if (s > 0 && v > 0) {
+      nextPref = customLabel || `${s} Mặn · ${v} Chay`;
+      nextPrefId = 'mixed';
+    } else if (v > 0) {
+      nextPref = customLabel || 'Món chay';
+      nextPrefId = 'vegetarian';
+    } else if (s > 0) {
+      nextPref = customLabel || 'Món mặn';
+      nextPrefId = 'savory';
+    } else {
+      nextSavory = null;
+      nextVeg = null;
+      nextPref = null;
+      nextPrefId = null;
+    }
+  }
+
+  const hasMealNote = Object.hasOwn(payload, 'mealNote');
+  const nextNote = hasMealNote
+    ? String(payload.mealNote || '').trim().normalize('NFC').slice(0, 300)
+    : null;
+
+  const { rows } = await query(
+    `UPDATE wedding_rsvps
+     SET savory_count = $2,
+         vegetarian_count = $3,
+         meal_preference = $4,
+         meal_preference_id = $5,
+         meal_note = COALESCE($6, meal_note),
+         meal_note_reviewed = TRUE,
+         updated_at = now()
+     WHERE id = $1
+     RETURNING ${extendedConfirmationColumns},
+       to_jsonb(wedding_rsvps)->>'invitation_id' AS invitation_id`,
+    [cleanId, nextSavory, nextVeg, nextPref, nextPrefId, nextNote]
+  );
+
+  return rows[0] ? { ...toConfirmation(rows[0]), message: rows[0].message } : null;
 }
 
 async function removeRsvps(id, invitationType, ids = null) {
@@ -1178,6 +1312,7 @@ async function sendMakeDelivery(row, webhook) {
     language: row.language,
     attendance: row.attendance,
     mealPreference: row.meal_preference || '',
+    mealNote: row.meal_note || '',
     message: row.message,
     submittedAt: row.submitted_at,
   });
@@ -1256,4 +1391,5 @@ module.exports = {
   toConfirmation,
   undoPersonalizedRsvp,
   updatePersonalizedRsvp,
+  updateRsvpMealAllocation,
 };

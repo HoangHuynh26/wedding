@@ -1852,6 +1852,23 @@ export async function deleteRsvpConfirmation(id, adminPin = '') {
   setState({ rsvps: state.rsvps.filter((row) => String(row.id) !== String(id)) });
 }
 
+export async function updateRsvpMealAllocation(id, payload = {}) {
+  const { data } = await adminRequest(
+    api.post('/api/rsvp/meal', { id: String(id), ...payload }, adminOptions())
+  );
+  if (data?.success !== true || !data?.rsvp?.id) {
+    throw new Error(data?.message || 'Chưa lưu được điều chỉnh phần đồ ăn.');
+  }
+  rsvpRead += 1;
+  const updated = data.rsvp;
+  setState({
+    rsvps: state.rsvps.map((row) =>
+      String(row.id) === String(updated.id) ? { ...row, ...updated } : row
+    ),
+  });
+  return updated;
+}
+
 export async function clearRsvpConfirmations(invitationType = '', adminPin = '', ids = null) {
   const extra = adminPin ? { 'X-Admin-Pin': String(adminPin).trim() } : undefined;
   let data;
